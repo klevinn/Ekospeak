@@ -1,0 +1,50 @@
+
+import type {
+  TranslationRequest,
+  TranslationResult,
+} from "./translation.types.js";
+
+interface MyMemoryResponse {
+  responseStatus: number;
+  responseDetails?: string;
+  responseData?: {
+    translatedText?: string;
+  };
+}
+
+export async function translateText(
+  request: TranslationRequest,
+): Promise<TranslationResult> {
+  const { text, targetLanguage } = request;
+
+  if (!text.trim()) {
+    throw new Error("Text cannot be empty.");
+  }
+
+  const params = new URLSearchParams({
+    q: text,
+    langpair: `autodetect|${targetLanguage}`,
+  });
+
+  const response = await fetch(
+    `https://api.mymemory.translated.net/get?${params}`,
+  );
+
+  if (!response.ok) {
+    throw new Error("Translation provider is unavailable.");
+  }
+
+  const data = (await response.json()) as MyMemoryResponse;
+
+  if (
+    data.responseStatus !== 200 ||
+    !data.responseData?.translatedText
+  ) {
+    throw new Error(data.responseDetails ?? "Translation failed.");
+  }
+
+  return {
+    style: "natural",
+    translatedText: data.responseData.translatedText,
+  };
+}
