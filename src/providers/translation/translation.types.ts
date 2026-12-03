@@ -15,3 +15,13 @@ export interface TranslationResult {
   style: TranslationStyle;
   translatedText: string;
 }
+
+export interface TranslationFailure {
+  style: TranslationStyle;
+  error: string;
+}
+
+export interface TranslationAlternativesResult {
+  translations: TranslationResult[];
+  failures: TranslationFailure[];
+}

@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { Bot } from "grammy";
-import { translateText } from "./providers/translation/myMemory.provider.js";
+import { translateAllStyles } from "./providers/translation/translation.service.js";
+import { getTranslationErrorMessage } from "./providers/translation/translation.error-messages.js";
 
 // Retrieve Telegram bot token
 const token = process.env.BOT_TOKEN;
@@ -30,6 +31,10 @@ bot.command("help", async (ctx) => {
       "/translate es Hello, how are you?\n" +
       "/translate ja Good morning!\n" +
       "/translate fr Thank you!\n\n" +
+      "Translation styles:\n" +
+      "• Literal\n" +
+      "• Natural\n" +
+      "• Contextual\n\n" +
       "More features coming soon!",
   );
 });
@@ -59,30 +64,87 @@ bot.command("translate", async (ctx) => {
   }
 
   const targetLanguage = input.slice(0, firstSpace).trim();
-  const text = input.slice(firstSpace + 1).trim();
+  const translationInput = input.slice(firstSpace + 1).trim();
 
+  // Extract optional context
+  const contextMarker = /\s*\|\s*context:\s*/i;
+  const markerMatch = contextMarker.exec(translationInput);
+
+  let text = translationInput;
+  let context: string | undefined;
+
+  if (markerMatch) {
+    const markerIndex = markerMatch.index;
+
+    text = translationInput.slice(0, markerIndex).trim();
+
+    context = translationInput
+      .slice(markerIndex + markerMatch[0].length)
+      .trim();
+
+    if (!context) {
+      await ctx.reply("Please provide some context after '| context:'.");
+      return;
+    }
+  }
   if (!text) {
     await ctx.reply("Please provide some text to translate.");
     return;
   }
 
   try {
-    await ctx.reply("Translating...");
+    await ctx.reply("Translating your message... 🌍");
 
-    const result = await translateText({
+    const result = await translateAllStyles({
       text,
       targetLanguage,
+      ...(context ? { context } : {}),
     });
 
-    await ctx.reply(
-      `🌍 Natural translation (${targetLanguage}):\n\n${result.translatedText}`,
+    // Format successful translations
+    const styleLabels = {
+      literal: "📖 Literal",
+      natural: "💬 Natural",
+      contextual: "🎯 Contextual",
+    };
+
+    const translationSections = result.translations.map(
+      (translation) =>
+        `${styleLabels[translation.style]}:\n${translation.translatedText}`,
     );
+
+    // Format failed translations
+    const failureSections = result.failures.map(
+      (failure) =>
+        `${styleLabels[failure.style]}: Unavailable for this request.`,
+    );
+
+    // Handle the case where every translation failed
+    if (translationSections.length === 0) {
+      await ctx.reply(
+        "Sorry, I couldn't generate any translations. Please try again.",
+      );
+      return;
+    }
+
+    const response = [
+      `🌍 Translations (${targetLanguage.toUpperCase()})`,
+      "",
+      ...translationSections,
+      ...(failureSections.length > 0
+        ? [
+            "",
+            "⚠️ Some translations could not be generated:",
+            ...failureSections,
+          ]
+        : []),
+    ].join("\n\n");
+
+    await ctx.reply(response);
   } catch (error) {
     console.error("Translation error:", error);
 
-    await ctx.reply(
-      "Sorry, I couldn't translate that message. Please try again.",
-    );
+    await ctx.reply(getTranslationErrorMessage(error));
   }
 });
 
@@ -102,5 +164,4 @@ bot.catch((err) => {
 
 // Start bot
 bot.start();
-
 console.log("LinguaBot is running!");

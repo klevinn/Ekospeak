@@ -1,0 +1,144 @@
+import type {
+  TranslationRequest,
+  TranslationResult,
+  TranslationStyle,
+} from "./translation.types.js";
+
+import { TranslationError } from "./translation.errors.js";
+
+interface DeepLResponse {
+  translations?: {
+    detected_source_language: string;
+    text: string;
+  }[];
+}
+
+const STYLE_INSTRUCTIONS: Record<TranslationStyle, string> = {
+  literal:
+    "Translate as literally as possible. Preserve the original wording, sentence structure and expressions where possible. Do not unnecessarily paraphrase.",
+
+  natural:
+    "Produce a fluent, natural translation that sounds like it was originally written by a native speaker. Preserve the original meaning and tone.",
+
+  contextual:
+    "Adapt the translation to the supplied context. Preserve the intended meaning and tone. Do not invent details or assumptions beyond the supplied context.",
+};
+
+function createApiError(status: number): TranslationError {
+  switch (status) {
+    case 401:
+    case 403:
+      return new TranslationError(
+        "AUTHENTICATION_FAILED",
+        "DeepL authentication failed. Check your API credentials.",
+      );
+
+    case 429:
+      return new TranslationError("RATE_LIMITED", "DeepL rate limit exceeded.");
+
+    case 456:
+      return new TranslationError(
+        "QUOTA_EXCEEDED",
+        "DeepL usage quota exceeded.",
+      );
+
+    default:
+      if (status >= 500) {
+        return new TranslationError(
+          "PROVIDER_UNAVAILABLE",
+          "DeepL is temporarily unavailable.",
+        );
+      }
+
+      return new TranslationError(
+        "UNKNOWN_ERROR",
+        `DeepL returned an unexpected status code: ${status}.`,
+      );
+  }
+}
+
+export async function translateWithDeepL(
+  request: TranslationRequest,
+  style: TranslationStyle = "natural",
+): Promise<TranslationResult> {
+  const apiKey = process.env.DEEPL_API_KEY;
+
+  if (!apiKey) {
+    throw new TranslationError(
+      "AUTHENTICATION_FAILED",
+      "DEEPL_API_KEY is missing.",
+    );
+  }
+
+  if (!request.text.trim()) {
+    throw new TranslationError("INVALID_INPUT", "Text cannot be empty.");
+  }
+
+  if (style === "contextual" && !request.context?.trim()) {
+    throw new TranslationError(
+      "MISSING_CONTEXT",
+      "Context is required for contextual translation.",
+    );
+  }
+
+  const body: Record<string, unknown> = {
+    text: [request.text],
+    target_lang: request.targetLanguage.toUpperCase(),
+    custom_instructions: [STYLE_INSTRUCTIONS[style]],
+  };
+
+  if (request.sourceLanguage) {
+    body.source_lang = request.sourceLanguage.toUpperCase();
+  }
+
+  if (style === "contextual" && request.context) {
+    body.context = request.context;
+  }
+
+  let response: Response;
+
+  try {
+    response = await fetch("https://api-free.deepl.com/v2/translate", {
+      method: "POST",
+      headers: {
+        Authorization: `DeepL-Auth-Key ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new TranslationError("NETWORK_ERROR", "Could not connect to DeepL.", {
+      cause: error,
+    });
+  }
+
+  if (!response.ok) {
+    throw createApiError(response.status);
+  }
+
+  let data: DeepLResponse;
+
+  try {
+    data = (await response.json()) as DeepLResponse;
+  } catch (error) {
+    throw new TranslationError(
+      "UNKNOWN_ERROR",
+      "DeepL returned an invalid response.",
+      { cause: error },
+    );
+  }
+
+  const translation = data.translations?.[0];
+
+  if (!translation?.text) {
+    throw new TranslationError(
+      "EMPTY_TRANSLATION",
+      "DeepL returned an empty translation.",
+    );
+  }
+
+  return {
+    style,
+    translatedText: translation.text,
+  };
+}
