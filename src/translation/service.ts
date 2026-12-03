@@ -3,12 +3,12 @@ import type {
   TranslationResult,
   TranslationStyle,
   TranslationAlternativesResult,
-} from "./translation.types.js";
+} from "./types.js";
 
-import { translateWithDeepL } from "./deepl.provider.js";
-import { translateText as translateWithMyMemory } from "./myMemory.provider.js";
-import { validateTranslationRequest } from "./translation.validation.js";
-import { TranslationError } from "./translation.errors.js";
+import { translateWithDeepL } from "../providers/deepl.provider.js";
+import { translateText as translateWithMyMemory } from "../providers/my-memory.provider.js";
+import { validateTranslationRequest } from "./validation.js";
+import { TranslationError } from "./errors.js";
 
 const STYLES: TranslationStyle[] = ["literal", "natural", "contextual"];
 

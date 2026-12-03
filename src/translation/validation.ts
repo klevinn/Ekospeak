@@ -1,14 +1,13 @@
-import { isSupportedTargetLanguage } from "./deepl-languages.provider.js";
-import { TranslationError } from "./translation.errors.js";
+import type { TranslationRequest } from "./types.js";
+import { isSupportedTargetLanguage } from "../providers/deepl-languages.provider.js";
+import { TranslationError } from "./errors.js";
 
 const MAX_TEXT_LENGTH = 10_000;
 const MAX_CONTEXT_LENGTH = 2_000;
 
-export async function validateTranslationRequest(request: {
-  text: string;
-  targetLanguage: string;
-  context?: string;
-}): Promise<void> {
+export async function validateTranslationRequest(
+  request: TranslationRequest,
+): Promise<void> {
   // Validate translation text
   if (!request.text.trim()) {
     throw new TranslationError(

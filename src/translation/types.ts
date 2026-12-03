@@ -1,8 +1,5 @@
 
-export type TranslationStyle =
-  | "literal"
-  | "natural"
-  | "contextual";
+export type TranslationStyle = "literal" | "natural" | "contextual";
 
 export interface TranslationRequest {
   text: string;

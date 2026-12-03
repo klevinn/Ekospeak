@@ -2,9 +2,9 @@ import type {
   TranslationRequest,
   TranslationResult,
   TranslationStyle,
-} from "./translation.types.js";
+} from "../translation/types.js";
 
-import { TranslationError } from "./translation.errors.js";
+import { TranslationError } from "../translation/errors.js";
 
 interface DeepLResponse {
   translations?: {

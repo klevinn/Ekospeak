@@ -6,8 +6,7 @@ interface DeepLLanguage {
   usable_as_target: boolean;
 }
 
-const DEEPL_API_URL =
-  "https://api-free.deepl.com/v3/languages";
+const DEEPL_API_URL = "https://api-free.deepl.com/v3/languages";
 
 let cachedTargetLanguages: DeepLLanguage[] | null = null;
 let cacheExpiry = 0;

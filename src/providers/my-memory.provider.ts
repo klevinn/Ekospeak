@@ -2,7 +2,7 @@
 import type {
   TranslationRequest,
   TranslationResult,
-} from "./translation.types.js";
+} from "../translation/types.js";
 
 interface MyMemoryResponse {
   responseStatus: number;
