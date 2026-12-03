@@ -1,9 +1,16 @@
 import "dotenv/config";
 
-import { Bot, type Context } from "grammy";
+import { Bot, InlineKeyboard, type Context } from "grammy";
 
-import { translate } from "./translation/service.js";
-import { translateAllStyles } from "./translation/service.js";
+import { translate, translateStyle } from "./translation/service.js";
+import type {
+  TranslationRequest,
+  TranslationStyle,
+} from "./translation/types.js";
+import {
+  createTranslationSession,
+  getTranslationSession,
+} from "./translation/translation-session.js";
 import { getTranslationErrorMessage } from "./translation/error-messages.js";
 
 import {
@@ -27,6 +34,12 @@ const bot = new Bot(token);
 
 // Temporary in-memory storage for user language preferences.
 const preferredLanguages = new Map<number, string>();
+
+const STYLE_LABELS: Record<TranslationStyle, string> = {
+  literal: "📖 Literal",
+  natural: "💬 Natural",
+  contextual: "🎯 Contextual",
+};
 
 async function getLanguages() {
   const languages = await getSupportedTargetLanguages();
@@ -58,6 +71,40 @@ async function showLanguageMenu(ctx: Context) {
   }
 }
 
+// Generate a Natural translation and attach optional alternatives.
+async function sendNaturalTranslation(
+  ctx: Context,
+  request: TranslationRequest,
+) {
+  const result = await translate(request);
+
+  const userId = ctx.from?.id;
+
+  if (userId === undefined) {
+    await ctx.reply("Unable to identify the user.");
+    return;
+  }
+
+  const sessionId = createTranslationSession(request, userId);
+  const keyboard = new InlineKeyboard().text(
+    "📖 Literal",
+    `alternative:literal:${sessionId}`,
+  );
+
+  if (request.context?.trim()) {
+    keyboard.text("🎯 Contextual", `alternative:contextual:${sessionId}`);
+  }
+
+  await ctx.reply(
+    `💬 Natural translation · ${request.targetLanguage.toUpperCase()}\n\n` +
+      result.translatedText +
+      "\n\nWant another version?",
+    {
+      reply_markup: keyboard,
+    },
+  );
+}
+
 bot.command("start", async (ctx) => {
   await showLanguageMenu(ctx);
 });
@@ -74,6 +121,8 @@ bot.command("help", async (ctx) => {
       "/translate JA Good morning!\n\n" +
       "You can also provide context:\n" +
       "/translate ES It's a wrap | context: the filming has finished\n\n" +
+      "Natural translation is provided by default. You can request Literal " +
+      "or Contextual alternatives using the buttons below a translation.\n\n" +
       "Use /start to change your preferred language.",
   );
 });
@@ -132,60 +181,118 @@ bot.command("translate", async (ctx) => {
   try {
     await ctx.reply("Translating your message... 🌍");
 
-    if (context) {
-      const result = await translateAllStyles({
-        text,
-        targetLanguage,
-        context,
-      });
+    async function sendNaturalTranslation(
+      ctx: Context,
+      request: TranslationRequest,
+    ) {
+      const userId = ctx.from?.id;
 
-      const styleLabels = {
-        literal: "📖 Literal",
-        natural: "💬 Natural",
-        contextual: "🎯 Contextual",
-      };
-
-      const sections = result.translations.map(
-        (translation) =>
-          `${styleLabels[translation.style]}:\n${translation.translatedText}`,
-      );
-
-      if (sections.length === 0) {
-        await ctx.reply(
-          "I couldn't translate your message this time. Please try again.",
-        );
+      if (userId === undefined) {
+        await ctx.reply("Unable to identify the user.");
         return;
       }
 
-      await ctx.reply(
-        `🌍 Translations to ${targetLanguage.toUpperCase()}\n\n` +
-          sections.join("\n\n"),
+      const result = await translate(request);
+
+      // Create a session only after the default translation succeeds.
+      const sessionId = createTranslationSession(request, userId);
+
+      const keyboard = new InlineKeyboard().text(
+        "📖 Literal",
+        `alternative:literal:${sessionId}`,
       );
 
-      return;
+      if (request.context?.trim()) {
+        keyboard.text("🎯 Contextual", `alternative:contextual:${sessionId}`);
+      }
+
+      await ctx.reply(
+        `💬 Natural translation · ${request.targetLanguage.toUpperCase()}\n\n` +
+          result.translatedText +
+          "\n\nWant another version?",
+        {
+          reply_markup: keyboard,
+        },
+      );
     }
-
-    const result = await translate({
-      text,
-      targetLanguage,
-    });
-
-    await ctx.reply(
-      `💬 Natural translation · ${targetLanguage.toUpperCase()}\n\n` +
-        result.translatedText,
-    );
   } catch (error) {
     console.error("Translation error:", error);
     await ctx.reply(getTranslationErrorMessage(error));
   }
 });
 
-// Handle language selection and navigation buttons.
+// Handle language selection, navigation and translation alternatives.
 bot.on("callback_query:data", async (ctx) => {
   const data = ctx.callbackQuery.data;
-  const userId = ctx.from.id;
+  const userId = ctx.from?.id;
+
+  if (userId === undefined) {
+    await ctx.answerCallbackQuery({
+      text: "Unable to identify the user.",
+      show_alert: true,
+    });
+    return;
+  }
 
   try {
+    // Handle requests for alternative translation styles.
+    if (data.startsWith("alternative:")) {
+      const [, styleValue, sessionId] = data.split(":");
+
+      const validStyles: TranslationStyle[] = ["literal", "contextual"];
+
+      if (
+        !styleValue ||
+        !sessionId ||
+        !validStyles.includes(styleValue as TranslationStyle)
+      ) {
+        await ctx.answerCallbackQuery({
+          text: "Invalid translation request.",
+          show_alert: true,
+        });
+        return;
+      }
+
+      const style = styleValue as TranslationStyle;
+      const request = getTranslationSession(sessionId, userId);
+
+      if (!request) {
+        await ctx.answerCallbackQuery({
+          text: "This translation session has expired or is unavailable.",
+          show_alert: true,
+        });
+        return;
+      }
+
+      if (style === "contextual" && !request.context?.trim()) {
+        await ctx.answerCallbackQuery({
+          text: "Context is required for this translation style.",
+          show_alert: true,
+        });
+        return;
+      }
+
+      await ctx.answerCallbackQuery({
+        text: `Generating ${style} translation...`,
+      });
+
+      try {
+        const result = await translateStyle(request, style);
+
+        await ctx.reply(
+          `${STYLE_LABELS[result.style]} translation · ` +
+            `${request.targetLanguage.toUpperCase()}\n\n` +
+            result.translatedText,
+        );
+      } catch (error) {
+        console.error("Alternative translation error:", error);
+        await ctx.reply(getTranslationErrorMessage(error));
+      }
+
+      return;
+    }
+
+    // Handle language selection.
     if (data.startsWith("language:")) {
       const languageCode = data.slice("language:".length);
 
@@ -222,6 +329,7 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
+    // Handle language pagination.
     if (data.startsWith("languages:")) {
       const page = Number(data.slice("languages:".length));
 
@@ -241,6 +349,7 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
+    // Return to the common language menu.
     if (data === "language_menu") {
       const languages = await getLanguages();
 
@@ -253,6 +362,7 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
+    // Display help.
     if (data === "show_help") {
       await ctx.answerCallbackQuery();
 
@@ -264,8 +374,11 @@ bot.on("callback_query:data", async (ctx) => {
           "Add context with:\n" +
           "/translate ES It's a wrap | context: the filming has finished",
       );
+
+      return;
     }
 
+    // Close the language menu.
     if (data === "close_menu") {
       await ctx.answerCallbackQuery({
         text: "You're all set!",
@@ -278,19 +391,9 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data === "language_menu") {
-      const languages = await getLanguages();
-
-      await ctx.answerCallbackQuery();
-
-      await ctx.editMessageText("🌍 Choose your preferred target language:", {
-        reply_markup: buildCommonLanguageKeyboard(languages),
-      });
-
-      return;
-    }
+    await ctx.answerCallbackQuery();
   } catch (error) {
-    console.error("Language selection error:", error);
+    console.error("Callback query error:", error);
 
     await ctx.answerCallbackQuery({
       text: "Something went wrong. Please try again.",
@@ -301,7 +404,13 @@ bot.on("callback_query:data", async (ctx) => {
 
 // Translate ordinary text using the user's preferred language.
 bot.on("message:text", async (ctx) => {
-  const targetLanguage = preferredLanguages.get(ctx.from.id);
+  const userId = ctx.from?.id;
+
+  if (userId === undefined) {
+    return;
+  }
+
+  const targetLanguage = preferredLanguages.get(userId);
   const text = ctx.message.text.trim();
 
   if (!targetLanguage) {
@@ -319,15 +428,10 @@ bot.on("message:text", async (ctx) => {
   try {
     await ctx.reply("Translating... 🌍");
 
-    const result = await translate({
+    await sendNaturalTranslation(ctx, {
       text,
       targetLanguage,
     });
-
-    await ctx.reply(
-      `💬 Natural translation · ${targetLanguage.toUpperCase()}\n\n` +
-        result.translatedText,
-    );
   } catch (error) {
     console.error("Translation error:", error);
     await ctx.reply(getTranslationErrorMessage(error));

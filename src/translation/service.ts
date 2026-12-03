@@ -55,6 +55,16 @@ export async function translate(
   }
 }
 
+// Generate one specific translation style without requesting all alternatives
+export async function translateStyle(
+  request: TranslationRequest,
+  style: TranslationStyle,
+): Promise<TranslationResult> {
+  await validateTranslationRequest(request);
+
+  return translateWithDeepL(request, style);
+}
+
 // Generate multiple translation styles
 export async function translateAllStyles(
   request: TranslationRequest,
