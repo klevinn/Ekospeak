@@ -1,5 +1,5 @@
 
-interface DeepLLanguage {
+export interface DeepLLanguage {
   lang: string;
   name: string;
   usable_as_source: boolean;
