@@ -13,6 +13,8 @@ interface DeepLResponse {
   }[];
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+
 const STYLE_INSTRUCTIONS: Record<TranslationStyle, string> = {
   literal:
     "Translate as literally as possible. Preserve the original wording, sentence structure and expressions where possible. Do not unnecessarily paraphrase.",
@@ -105,6 +107,7 @@ export async function translateWithDeepL(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     throw new TranslationError("NETWORK_ERROR", "Could not connect to DeepL.", {
@@ -140,5 +143,6 @@ export async function translateWithDeepL(
   return {
     style,
     translatedText: translation.text,
+    detectedSourceLanguage: translation.detected_source_language,
   };
 }

@@ -7,6 +7,7 @@ export interface DeepLLanguage {
 }
 
 const DEEPL_API_URL = "https://api-free.deepl.com/v3/languages";
+const REQUEST_TIMEOUT_MS = 15_000;
 
 let cachedTargetLanguages: DeepLLanguage[] | null = null;
 let cacheExpiry = 0;
@@ -14,7 +15,6 @@ let cacheExpiry = 0;
 export async function getSupportedTargetLanguages(): Promise<
   DeepLLanguage[]
 > {
-  // Reuse cached results for 24 hours
   if (cachedTargetLanguages && Date.now() < cacheExpiry) {
     return cachedTargetLanguages;
   }
@@ -31,6 +31,7 @@ export async function getSupportedTargetLanguages(): Promise<
       headers: {
         Authorization: `DeepL-Auth-Key ${apiKey}`,
       },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
   );
 

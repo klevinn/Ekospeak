@@ -12,6 +12,8 @@ interface MyMemoryResponse {
   };
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+
 export async function translateText(
   request: TranslationRequest,
 ): Promise<TranslationResult> {
@@ -23,11 +25,12 @@ export async function translateText(
 
   const params = new URLSearchParams({
     q: text,
-    langpair: `autodetect|${targetLanguage}`,
+    langpair: `${request.sourceLanguage ?? "autodetect"}|${targetLanguage}`,
   });
 
   const response = await fetch(
     `https://api.mymemory.translated.net/get?${params}`,
+    { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
   );
 
   if (!response.ok) {

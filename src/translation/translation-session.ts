@@ -1,6 +1,3 @@
-// to implement the different types of translation while utilising the UI
-// helps telegram to remember the previous text
-
 import { randomUUID } from "node:crypto";
 import type { TranslationRequest } from "./types.js";
 
@@ -15,7 +12,6 @@ const sessions = new Map<string, TranslationSession>();
 const SESSION_DURATION_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 1000;
 
-// Remove sessions that are no longer valid
 function removeExpiredSessions(): void {
   const now = Date.now();
 
@@ -26,14 +22,12 @@ function removeExpiredSessions(): void {
   }
 }
 
-// Store a translation request and return its unique session ID
 export function createTranslationSession(
   request: TranslationRequest,
   userId: number,
 ): string {
   removeExpiredSessions();
 
-  // Keep memory usage bounded
   if (sessions.size >= MAX_SESSIONS) {
     const oldestSessionId = sessions.keys().next().value;
 
@@ -53,7 +47,6 @@ export function createTranslationSession(
   return sessionId;
 }
 
-// Retrieve a request if the session exists and belongs to the user
 export function getTranslationSession(
   sessionId: string,
   userId: number,

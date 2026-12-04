@@ -12,7 +12,6 @@ import { TranslationError } from "./errors.js";
 
 const STYLES: TranslationStyle[] = ["literal", "natural", "contextual"];
 
-// Decide whether a DeepL error justifies trying another provider
 function shouldAttemptFallback(error: unknown): boolean {
   if (!(error instanceof TranslationError)) {
     return false;
@@ -23,7 +22,6 @@ function shouldAttemptFallback(error: unknown): boolean {
   );
 }
 
-// Single translation with provider fallback
 export async function translate(
   request: TranslationRequest,
 ): Promise<TranslationResult> {
@@ -55,7 +53,6 @@ export async function translate(
   }
 }
 
-// Generate one specific translation style without requesting all alternatives
 export async function translateStyle(
   request: TranslationRequest,
   style: TranslationStyle,
@@ -65,7 +62,6 @@ export async function translateStyle(
   return translateWithDeepL(request, style);
 }
 
-// Generate multiple translation styles
 export async function translateAllStyles(
   request: TranslationRequest,
 ): Promise<TranslationAlternativesResult> {

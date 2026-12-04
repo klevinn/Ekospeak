@@ -24,6 +24,8 @@ import {
   buildLanguageConfirmationKeyboard,
 } from "./translation/language-keyboard.js";
 
+import { transliterate } from "./transliteration/service.js";
+
 const token = process.env.BOT_TOKEN;
 
 if (!token) {
@@ -41,6 +43,12 @@ const STYLE_LABELS: Record<TranslationStyle, string> = {
   contextual: "🎯 Contextual",
 };
 
+function isAlternativeStyle(
+  value: string | undefined,
+): value is "literal" | "contextual" {
+  return value === "literal" || value === "contextual";
+}
+
 async function getLanguages() {
   const languages = await getSupportedTargetLanguages();
 
@@ -52,7 +60,7 @@ async function showLanguageMenu(ctx: Context) {
     const languages = await getLanguages();
 
     await ctx.reply(
-      "Welcome to LinguaBot! 🌍\n\n" +
+      "Welcome to Linguality! 🌍\n\n" +
         "I can translate your messages into different languages.\n\n" +
         "Choose your preferred target language below. " +
         "You can also use /translate to specify a language manually.",
@@ -64,19 +72,28 @@ async function showLanguageMenu(ctx: Context) {
     console.error("Unable to load language menu:", error);
 
     await ctx.reply(
-      "Welcome to LinguaBot! 🌍\n\n" +
+      "Welcome to Linguality! 🌍\n\n" +
         "I couldn't load the language list right now. " +
         "You can still translate using /translate ES Hello.",
     );
   }
 }
 
-// Generate a Natural translation and attach optional alternatives.
 async function sendNaturalTranslation(
   ctx: Context,
   request: TranslationRequest,
 ) {
   const result = await translate(request);
+
+  const pronunciation = await getPronunciationGuide(
+    request,
+    result.translatedText,
+    result.detectedSourceLanguage,
+  );
+
+  const pronunciationText = pronunciation
+    ? `\n\n🔤 ${pronunciation.label}: ${pronunciation.text}`
+    : "";
 
   const userId = ctx.from?.id;
 
@@ -98,11 +115,66 @@ async function sendNaturalTranslation(
   await ctx.reply(
     `💬 Natural translation · ${request.targetLanguage.toUpperCase()}\n\n` +
       result.translatedText +
+      pronunciationText +
       "\n\nWant another version?",
     {
       reply_markup: keyboard,
     },
   );
+}
+
+interface PronunciationGuide {
+  label: string;
+  text: string;
+}
+
+async function getPronunciationGuide(
+  request: TranslationRequest,
+  translatedText: string,
+  detectedSourceLanguage?: string,
+): Promise<PronunciationGuide | undefined> {
+  const targetLanguage = request.targetLanguage.toUpperCase();
+  const sourceLanguage =
+    detectedSourceLanguage?.toUpperCase() ??
+    request.sourceLanguage?.toUpperCase();
+
+  let language: "JA" | "ZH" | "KO";
+  let textToTransliterate: string;
+
+  if (
+    targetLanguage === "JA" ||
+    targetLanguage === "ZH" ||
+    targetLanguage === "KO"
+  ) {
+    language = targetLanguage;
+    textToTransliterate = translatedText;
+  } else if (sourceLanguage?.startsWith("JA")) {
+    language = "JA";
+    textToTransliterate = request.text;
+  } else if (sourceLanguage?.startsWith("ZH")) {
+    language = "ZH";
+    textToTransliterate = request.text;
+  } else if (sourceLanguage?.startsWith("KO")) {
+    language = "KO";
+    textToTransliterate = request.text;
+  } else {
+    return undefined;
+  }
+
+  try {
+    const result = await transliterate({
+      text: textToTransliterate,
+      language,
+    });
+
+    return {
+      label: result.system,
+      text: result.transliteratedText,
+    };
+  } catch (error) {
+    console.warn(`${language} transliteration failed:`, error);
+    return undefined;
+  }
 }
 
 bot.command("start", async (ctx) => {
@@ -111,7 +183,7 @@ bot.command("start", async (ctx) => {
 
 bot.command("help", async (ctx) => {
   await ctx.reply(
-    "🌍 LinguaBot Help\n\n" +
+    "🌍 Linguality Help\n\n" +
       "Translate using your preferred language:\n" +
       "Simply send a message after selecting a language.\n\n" +
       "Or specify a language manually:\n" +
@@ -179,49 +251,17 @@ bot.command("translate", async (ctx) => {
   }
 
   try {
-    await ctx.reply("Translating your message... 🌍");
-
-    async function sendNaturalTranslation(
-      ctx: Context,
-      request: TranslationRequest,
-    ) {
-      const userId = ctx.from?.id;
-
-      if (userId === undefined) {
-        await ctx.reply("Unable to identify the user.");
-        return;
-      }
-
-      const result = await translate(request);
-
-      // Create a session only after the default translation succeeds.
-      const sessionId = createTranslationSession(request, userId);
-
-      const keyboard = new InlineKeyboard().text(
-        "📖 Literal",
-        `alternative:literal:${sessionId}`,
-      );
-
-      if (request.context?.trim()) {
-        keyboard.text("🎯 Contextual", `alternative:contextual:${sessionId}`);
-      }
-
-      await ctx.reply(
-        `💬 Natural translation · ${request.targetLanguage.toUpperCase()}\n\n` +
-          result.translatedText +
-          "\n\nWant another version?",
-        {
-          reply_markup: keyboard,
-        },
-      );
-    }
+    await sendNaturalTranslation(ctx, {
+      text,
+      targetLanguage,
+      context,
+    });
   } catch (error) {
     console.error("Translation error:", error);
     await ctx.reply(getTranslationErrorMessage(error));
   }
 });
 
-// Handle language selection, navigation and translation alternatives.
 bot.on("callback_query:data", async (ctx) => {
   const data = ctx.callbackQuery.data;
   const userId = ctx.from?.id;
@@ -235,16 +275,15 @@ bot.on("callback_query:data", async (ctx) => {
   }
 
   try {
-    // Handle requests for alternative translation styles.
     if (data.startsWith("alternative:")) {
-      const [, styleValue, sessionId] = data.split(":");
-
-      const validStyles: TranslationStyle[] = ["literal", "contextual"];
+      const parts = data.split(":");
+      const styleValue = parts[1];
+      const sessionId = parts[2];
 
       if (
-        !styleValue ||
-        !sessionId ||
-        !validStyles.includes(styleValue as TranslationStyle)
+        parts.length !== 3 ||
+        !isAlternativeStyle(styleValue) ||
+        !sessionId
       ) {
         await ctx.answerCallbackQuery({
           text: "Invalid translation request.",
@@ -253,7 +292,7 @@ bot.on("callback_query:data", async (ctx) => {
         return;
       }
 
-      const style = styleValue as TranslationStyle;
+      const style = styleValue;
       const request = getTranslationSession(sessionId, userId);
 
       if (!request) {
@@ -278,11 +317,21 @@ bot.on("callback_query:data", async (ctx) => {
 
       try {
         const result = await translateStyle(request, style);
+        const pronunciation = await getPronunciationGuide(
+          request,
+          result.translatedText,
+          result.detectedSourceLanguage,
+        );
+
+        const pronunciationText = pronunciation
+          ? `\n\n🔤 ${pronunciation.label}: ${pronunciation.text}`
+          : "";
 
         await ctx.reply(
           `${STYLE_LABELS[result.style]} translation · ` +
             `${request.targetLanguage.toUpperCase()}\n\n` +
-            result.translatedText,
+            result.translatedText +
+            pronunciationText,
         );
       } catch (error) {
         console.error("Alternative translation error:", error);
@@ -292,7 +341,6 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    // Handle language selection.
     if (data.startsWith("language:")) {
       const languageCode = data.slice("language:".length);
 
@@ -329,7 +377,6 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    // Handle language pagination.
     if (data.startsWith("languages:")) {
       const page = Number(data.slice("languages:".length));
 
@@ -349,7 +396,6 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    // Return to the common language menu.
     if (data === "language_menu") {
       const languages = await getLanguages();
 
@@ -362,12 +408,11 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    // Display help.
     if (data === "show_help") {
       await ctx.answerCallbackQuery();
 
       await ctx.editMessageText(
-        "🌍 LinguaBot Help\n\n" +
+        "🌍 Linguality Help\n\n" +
           "Select a language to set your preference, then send text directly.\n\n" +
           "You can also use:\n" +
           "/translate ES Hello\n\n" +
@@ -378,7 +423,6 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    // Close the language menu.
     if (data === "close_menu") {
       await ctx.answerCallbackQuery({
         text: "You're all set!",
@@ -402,7 +446,6 @@ bot.on("callback_query:data", async (ctx) => {
   }
 });
 
-// Translate ordinary text using the user's preferred language.
 bot.on("message:text", async (ctx) => {
   const userId = ctx.from?.id;
 
@@ -444,4 +487,4 @@ bot.catch((err) => {
 
 bot.start();
 
-console.log("LinguaBot is running!");
+console.log("Linguality is running!");

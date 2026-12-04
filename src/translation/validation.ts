@@ -8,7 +8,6 @@ const MAX_CONTEXT_LENGTH = 2_000;
 export async function validateTranslationRequest(
   request: TranslationRequest,
 ): Promise<void> {
-  // Validate translation text
   if (!request.text.trim()) {
     throw new TranslationError(
       "INVALID_INPUT",
@@ -23,7 +22,6 @@ export async function validateTranslationRequest(
     );
   }
 
-  // Validate target language
   if (!request.targetLanguage.trim()) {
     throw new TranslationError(
       "INVALID_INPUT",
@@ -40,7 +38,6 @@ export async function validateTranslationRequest(
     );
   }
 
-  // Validate optional context
   if (request.context !== undefined) {
     if (!request.context.trim()) {
       throw new TranslationError("MISSING_CONTEXT", "Context cannot be empty.");

@@ -11,6 +11,7 @@ export interface TranslationRequest {
 export interface TranslationResult {
   style: TranslationStyle;
   translatedText: string;
+  detectedSourceLanguage?: string;
 }
 
 export interface TranslationFailure {
