@@ -2,6 +2,7 @@
   "name": "linguality",
   "version": "1.0.0",
   "description": "A Telegram bot for translation and pronunciation guides.",
+  "license": "MIT",
   "main": "dist/bot.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",

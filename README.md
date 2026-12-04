@@ -125,4 +125,4 @@ Suggestions, bug reports, and pull requests are welcome.
 
 ## License
 
-No license has been selected yet. Add licensing terms before distributing this project as open source.
+This project is released under the MIT License. See the [LICENSE](./LICENSE) file for details.
