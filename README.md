@@ -22,7 +22,7 @@ Ekospeak is a Telegram bot for translating messages into a language you choose. 
 
 ```bash
 git clone YOUR_REPOSITORY_URL
-cd linguality
+cd Ekospeak
 npm install
 ```
 
@@ -69,7 +69,7 @@ The natural version is sent first. Use the buttons below it for a literal versio
 
 ## Libraries and services used
 
-| Library or service | How Linguality uses it |
+| Library or service | How Ekospeak uses it |
 |---|---|
 | [grammY](https://grammy.dev/) | Receives Telegram updates, sends replies, and builds the language and translation buttons. |
 | [DeepL API](https://www.deepl.com/pro-api) | Translates text, applies the requested style, and provides the supported language list. |
@@ -91,7 +91,7 @@ The natural version is sent first. Use the buttons below it for a literal versio
 
 ## Things I learned
 
-Building Linguality gave me more practice working with APIs, refining my TypeScript syntax, and trying out libraries. I learned to read API documentation closely and check the actual responses, since the returned data affects how each integration needs to be written.
+Building Ekospeak gave me more practice working with APIs, refining my TypeScript syntax, and trying out libraries. I learned to read API documentation closely and check the actual responses, since the returned data affects how each integration needs to be written.
 
 The hardest part was researching the modules and APIs, understanding their request and response formats, and deciding which tools fit the project. The general transliteration library was convenient, but its results were not as strong as language-specific tools. Adding a dedicated library for every language would take more time, so the bot currently has specialist pronunciation support for Japanese, Chinese, and Korean.
 
@@ -99,7 +99,7 @@ The pronunciation feature is intended as a helpful extra for reading translated 
 
 ## FAQ
 
-- **Is Linguality hosted?** Not yet. I am still looking at hosting options and their costs while I decide how much to invest in the project.
+- **Is Ekospeak hosted?** Not yet. I am still looking at hosting options and their costs while I decide how much to invest in the project.
 - **When does the bot use MyMemory?** It tries MyMemory for a standard translation if DeepL has a network error, is unavailable, or is rate-limited. MyMemory is a basic fallback; I have not explored its features as much as DeepL, and it does not provide the styled translation flow.
 - **Why is DeepL still required?** The language menu and styled translations use DeepL. MyMemory is only a fallback for the standard translation request.
 - **Why is there a contextual option only when I provide context?** Context is needed to tell the translator what meaning or situation to use. Without it, the bot only offers a literal alternative.

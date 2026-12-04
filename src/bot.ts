@@ -60,7 +60,7 @@ async function showLanguageMenu(ctx: Context) {
     const languages = await getLanguages();
 
     await ctx.reply(
-      "Welcome to Linguality! 🌍\n\n" +
+      "Welcome to Ekospeak! 🌍\n\n" +
         "I can translate your messages into different languages.\n\n" +
         "Choose your preferred target language below. " +
         "You can also use /translate to specify a language manually.",
@@ -72,7 +72,7 @@ async function showLanguageMenu(ctx: Context) {
     console.error("Unable to load language menu:", error);
 
     await ctx.reply(
-      "Welcome to Linguality! 🌍\n\n" +
+      "Welcome to Ekospeak! 🌍\n\n" +
         "I couldn't load the language list right now. " +
         "You can still translate using /translate ES Hello.",
     );
@@ -183,7 +183,7 @@ bot.command("start", async (ctx) => {
 
 bot.command("help", async (ctx) => {
   await ctx.reply(
-    "🌍 Linguality Help\n\n" +
+    "🌍 Ekospeak Help\n\n" +
       "Translate using your preferred language:\n" +
       "Simply send a message after selecting a language.\n\n" +
       "Or specify a language manually:\n" +
@@ -412,7 +412,7 @@ bot.on("callback_query:data", async (ctx) => {
       await ctx.answerCallbackQuery();
 
       await ctx.editMessageText(
-        "🌍 Linguality Help\n\n" +
+        "🌍 Ekospeak Help\n\n" +
           "Select a language to set your preference, then send text directly.\n\n" +
           "You can also use:\n" +
           "/translate ES Hello\n\n" +
@@ -487,4 +487,4 @@ bot.catch((err) => {
 
 bot.start();
 
-console.log("Linguality is running!");
+console.log("Ekospeak is running!");
