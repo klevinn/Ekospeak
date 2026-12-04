@@ -7,7 +7,10 @@ Ekospeak is a Telegram bot for translating messages into a language you choose. 
 - Choose a target language from the menu, or pass its code to `/translate`.
 - Get a natural translation, then ask for a literal version or a context-aware version with the buttons.
 - Include context with `| context:` when translating. Context is needed for the contextual version.
-- See a pronunciation guide for Japanese, Chinese, or Korean text.
+- Specify a source and target language when the result may be ambiguous.
+- Refine supported translations with a preset tone or your own short instruction.
+- Choose whether pronunciation guides appear for Japanese, Chinese, and Korean translations.
+- See the detected source language and target language in the translation heading.
 - Try MyMemory if DeepL is temporarily unavailable for a standard translation.
 
 ## Getting started
@@ -57,6 +60,7 @@ You can also specify a language for an individual request:
 ```text
 /translate ES Hello, how are you?
 /translate JA Good morning!
+/translate FR ES Bonjour, comment allez-vous?
 ```
 
 Add context after `| context:` when it helps clarify the meaning:
@@ -65,7 +69,9 @@ Add context after `| context:` when it helps clarify the meaning:
 /translate ES It's a wrap | context: the filming has finished
 ```
 
-The natural version is sent first. Use the buttons below it for a literal version, or a contextual version when you supplied context. `/help` shows the commands again.
+The natural version is sent first. Use the buttons below it for a literal version or a contextual version when you supplied context. When refinement is available, use **Refine translation** to choose a formal, casual, friendly, or professional tone, or enter a custom instruction.
+
+Use `/settings` to turn pronunciation guides on or off. The preference applies to the current bot process.
 
 ## Libraries and services used
 
@@ -104,8 +110,11 @@ The pronunciation feature is intended as a helpful extra for reading translated 
 - **Why is DeepL still required?** The language menu and styled translations use DeepL. MyMemory is only a fallback for the standard translation request.
 - **Why is there a contextual option only when I provide context?** Context is needed to tell the translator what meaning or situation to use. Without it, the bot only offers a literal alternative.
 - **Which languages have pronunciation guides?** The bot currently shows specialist pronunciation guides for Japanese, Chinese, and Korean. Other transliteration providers are available in the service, but are not shown in the bot yet.
+- **How do tone and custom refinements work?** The bot sends refinement instructions to DeepL along with the original text. Tone refinements use preset instructions; custom refinements accept a short instruction from the user.
+- **Can I turn off pronunciation guides?** Yes. Run `/settings` and use the inline button to turn the guides on or off.
 - **What should I check if the bot does not respond?** Make sure the bot process is running and that `BOT_TOKEN` and `DEEPL_API_KEY` are set in the local `.env` file.
-- **Are my language preference and translation history saved?** No. Language preferences and short-lived translation sessions are kept in memory and are cleared when the bot restarts. The bot does not keep a persistent translation history.
+- **Are my language preference and translation history saved?** No. Language preferences, pronunciation settings, and short-lived translation sessions are kept in memory and are cleared when the bot restarts. The bot does not keep a persistent translation history.
+- **Why not use Hugging Face transformers for context detection?** This started as a personal project, and my laptop cannot run those models smoothly. I did not want to compromise the bot's responsiveness, so context is used only when the user provides it.
 
 Have another question you would like covered? Send it along and I can add it here.
 

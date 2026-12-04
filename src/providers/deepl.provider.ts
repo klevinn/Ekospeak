@@ -2,6 +2,7 @@ import type {
   TranslationRequest,
   TranslationResult,
   TranslationStyle,
+  TranslationTone,
 } from "../translation/types.js";
 
 import { TranslationError } from "../translation/errors.js";
@@ -25,6 +26,40 @@ const STYLE_INSTRUCTIONS: Record<TranslationStyle, string> = {
   contextual:
     "Adapt the translation to the supplied context. Preserve the intended meaning and tone. Do not invent details or assumptions beyond the supplied context.",
 };
+
+const TONE_INSTRUCTIONS: Record<TranslationTone, string> = {
+  formal:
+    "Use a formal and polite tone. Prefer respectful wording and avoid slang or overly casual expressions.",
+
+  casual:
+    "Use a relaxed, conversational tone. Prefer natural everyday wording without sounding overly informal.",
+
+  friendly:
+    "Use a warm, approachable and friendly tone. Keep the wording natural and personable without changing the original meaning.",
+
+  professional:
+    "Use a clear, polished and professional tone suitable for workplace or academic communication. Avoid unnecessary jargon.",
+};
+
+// DeepL can apply free-text custom instructions to these target languages.
+// Keeping this list explicit avoids sending unsupported fields to other
+// languages and gives the interface a simple place to enable refinement later.
+const CUSTOM_INSTRUCTION_LANGUAGES = new Set([
+  "de",
+  "en",
+  "es",
+  "fr",
+  "it",
+  "ja",
+  "ko",
+  "zh",
+]);
+
+export function supportsCustomInstructions(targetLanguage: string): boolean {
+  const baseLanguage = targetLanguage.toLowerCase().split("-")[0] ?? "";
+
+  return CUSTOM_INSTRUCTION_LANGUAGES.has(baseLanguage);
+}
 
 function createApiError(status: number): TranslationError {
   switch (status) {
@@ -62,6 +97,8 @@ function createApiError(status: number): TranslationError {
 export async function translateWithDeepL(
   request: TranslationRequest,
   style: TranslationStyle = "natural",
+  tone?: TranslationTone,
+  customInstruction?: string,
 ): Promise<TranslationResult> {
   const apiKey = process.env.DEEPL_API_KEY;
 
@@ -76,6 +113,24 @@ export async function translateWithDeepL(
     throw new TranslationError("INVALID_INPUT", "Text cannot be empty.");
   }
 
+  if (customInstruction !== undefined) {
+    const instruction = customInstruction.trim();
+
+    if (!instruction) {
+      throw new TranslationError(
+        "INVALID_INPUT",
+        "Custom instructions cannot be empty.",
+      );
+    }
+
+    if (instruction.length > 300) {
+      throw new TranslationError(
+        "INVALID_INPUT",
+        "Custom instructions cannot exceed 300 characters.",
+      );
+    }
+  }
+
   if (style === "contextual" && !request.context?.trim()) {
     throw new TranslationError(
       "MISSING_CONTEXT",
@@ -86,8 +141,15 @@ export async function translateWithDeepL(
   const body: Record<string, unknown> = {
     text: [request.text],
     target_lang: request.targetLanguage.toUpperCase(),
-    custom_instructions: [STYLE_INSTRUCTIONS[style]],
   };
+
+  if (supportsCustomInstructions(request.targetLanguage)) {
+    body.custom_instructions = [
+      STYLE_INSTRUCTIONS[style],
+      ...(tone ? [TONE_INSTRUCTIONS[tone]] : []),
+      ...(customInstruction ? [customInstruction.trim()] : []),
+    ];
+  }
 
   if (request.sourceLanguage) {
     body.source_lang = request.sourceLanguage.toUpperCase();

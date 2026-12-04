@@ -2,10 +2,15 @@ import type {
   TranslationRequest,
   TranslationResult,
   TranslationStyle,
+  TranslationTone,
+  TranslationRefinement,
   TranslationAlternativesResult,
 } from "./types.js";
 
-import { translateWithDeepL } from "../providers/deepl.provider.js";
+import {
+  translateWithDeepL,
+  supportsCustomInstructions,
+} from "../providers/deepl.provider.js";
 import { translateText as translateWithMyMemory } from "../providers/my-memory.provider.js";
 import { validateTranslationRequest } from "./validation.js";
 import { TranslationError } from "./errors.js";
@@ -100,4 +105,31 @@ export async function translateAllStyles(
     translations,
     failures,
   };
+}
+
+export async function refineTranslation(
+  request: TranslationRequest,
+  refinement: TranslationRefinement,
+): Promise<TranslationResult> {
+  await validateTranslationRequest(request);
+
+  // The bot only presents refinement controls for supported target languages,
+  // and this guard keeps the provider API safe for direct service callers too.
+  if (!supportsCustomInstructions(request.targetLanguage)) {
+    throw new TranslationError(
+      "INVALID_INPUT",
+      "Translation refinement is not supported for this target language.",
+    );
+  }
+
+  if (refinement.type === "tone") {
+    return translateWithDeepL(request, "natural", refinement.tone);
+  }
+
+  return translateWithDeepL(
+    request,
+    "natural",
+    undefined,
+    refinement.instruction,
+  );
 }

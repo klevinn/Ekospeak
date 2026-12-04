@@ -1,5 +1,17 @@
-
 export type TranslationStyle = "literal" | "natural" | "contextual";
+
+export type TranslationTone = "formal" | "casual" | "friendly" | "professional";
+
+// A refinement is either one of the preset tones or a free-text instruction.
+export type TranslationRefinement =
+  | {
+      type: "tone";
+      tone: TranslationTone;
+    }
+  | {
+      type: "custom";
+      instruction: string;
+    };
 
 export interface TranslationRequest {
   text: string;

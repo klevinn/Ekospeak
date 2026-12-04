@@ -1,5 +1,10 @@
 import type { TranslationRequest } from "./types.js";
-import { isSupportedTargetLanguage } from "../providers/deepl-languages.provider.js";
+
+import {
+  isSupportedTargetLanguage,
+  isSupportedSourceLanguage,
+} from "../providers/deepl-languages.provider.js";
+
 import { TranslationError } from "./errors.js";
 
 const MAX_TEXT_LENGTH = 10_000;
@@ -29,13 +34,35 @@ export async function validateTranslationRequest(
     );
   }
 
-  const supported = await isSupportedTargetLanguage(request.targetLanguage);
+  const supportedTarget = await isSupportedTargetLanguage(
+    request.targetLanguage,
+  );
 
-  if (!supported) {
+  if (!supportedTarget) {
     throw new TranslationError(
       "UNSUPPORTED_LANGUAGE",
       `The target language "${request.targetLanguage}" is not supported.`,
     );
+  }
+
+  if (request.sourceLanguage !== undefined) {
+    if (!request.sourceLanguage.trim()) {
+      throw new TranslationError(
+        "INVALID_INPUT",
+        "Source language cannot be empty.",
+      );
+    }
+
+    const supportedSource = await isSupportedSourceLanguage(
+      request.sourceLanguage,
+    );
+
+    if (!supportedSource) {
+      throw new TranslationError(
+        "UNSUPPORTED_LANGUAGE",
+        `The source language "${request.sourceLanguage}" is not supported.`,
+      );
+    }
   }
 
   if (request.context !== undefined) {
