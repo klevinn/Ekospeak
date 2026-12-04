@@ -1,6 +1,6 @@
-# Linguality
+# Ekospeak
 
-Linguality is a Telegram bot for translating messages into a language you choose. It gives you a natural translation first, with optional literal and contextual versions. For Japanese, Chinese, and Korean, it can also include a pronunciation guide.
+Ekospeak is a Telegram bot for translating messages into a language you choose. It gives you a natural translation first, with optional literal and contextual versions. For Japanese, Chinese, and Korean, it can also include a pronunciation guide. Ekospeak is an independently developed personal software project. It is not affiliated with other organisations or projects using similar names.
 
 ## What it can do
 
