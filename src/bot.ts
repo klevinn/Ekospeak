@@ -2,21 +2,19 @@ import "dotenv/config";
 
 import { Bot, InlineKeyboard, type Context } from "grammy";
 
-import {
-  translate,
-  translateStyle,
-  refineTranslation,
-} from "./translation/service.js";
+import { translate, refineTranslation } from "./translation/service.js";
+
 import type {
   TranslationRequest,
-  TranslationStyle,
   TranslationResult,
   TranslationTone,
 } from "./translation/types.js";
+
 import {
   createTranslationSession,
   getTranslationSession,
 } from "./translation/translation-session.js";
+
 import { getTranslationErrorMessage } from "./translation/error-messages.js";
 
 import {
@@ -34,6 +32,10 @@ import {
 } from "./translation/language-keyboard.js";
 
 import { transliterate } from "./transliteration/service.js";
+
+import { getWordBreakdown } from "./translation/word-breakdown.service.js";
+
+import { acquireRateLimit } from "./translation/rate-limiter.js";
 
 const token = process.env.BOT_TOKEN;
 
@@ -82,12 +84,6 @@ function buildSettingsMessage(enabled: boolean): string {
   );
 }
 
-const STYLE_LABELS: Record<TranslationStyle, string> = {
-  literal: "📖 Literal",
-  natural: "💬 Natural",
-  contextual: "🎯 Contextual",
-};
-
 const TONE_LABELS: Record<TranslationTone, string> = {
   formal: "Formal",
   casual: "Casual",
@@ -115,12 +111,6 @@ function buildRefinementKeyboard(sessionId: string): InlineKeyboard {
     .text("Professional", `refine:tone:professional:${sessionId}`)
     .row()
     .text("✏️ Custom instructions", `refine:custom:${sessionId}`);
-}
-
-function isAlternativeStyle(
-  value: string | undefined,
-): value is "literal" | "contextual" {
-  return value === "literal" || value === "contextual";
 }
 
 /**
@@ -276,17 +266,20 @@ async function sendNaturalTranslation(
     ? `\n\n🔤 ${pronunciation.label}: ${pronunciation.text}`
     : "";
 
-  // Create a session for alternative translations.
+  const fallbackNotice =
+    result.provider === "mymemory"
+      ? request.context?.trim()
+        ? "\n\n⚠️ DeepL was unavailable, so this translation was provided by MyMemory. Your supplied context was not applied, so the result may be less accurate."
+        : "\n\n⚠️ DeepL was unavailable, so this translation was provided by MyMemory. The result may differ in quality."
+      : "";
+
+  // Create a session for Word Breakdown and refinement actions.
   const sessionId = createTranslationSession(request, userId);
 
   const keyboard = new InlineKeyboard().text(
-    "📖 Literal",
-    `alternative:literal:${sessionId}`,
+    "🔎 Word Breakdown",
+    `wordbreakdown:${sessionId}`,
   );
-
-  if (request.context?.trim()) {
-    keyboard.text("🎯 Contextual", `alternative:contextual:${sessionId}`);
-  }
 
   if (supportsCustomInstructions(request.targetLanguage)) {
     keyboard.row().text("✨ Refine translation", `refine:menu:${sessionId}`);
@@ -298,6 +291,7 @@ async function sendNaturalTranslation(
     `💬 Natural translation · ${languageLabel}\n\n` +
       result.translatedText +
       pronunciationText +
+      fallbackNotice +
       "\n\nWant another version?",
     {
       reply_markup: keyboard,
@@ -347,6 +341,81 @@ async function getPronunciationGuide(
   }
 }
 
+bot.use(async (ctx, next) => {
+  const userId = ctx.from?.id;
+
+  if (userId === undefined) {
+    await next();
+    return;
+  }
+
+  // Use grammY's typed context shortcuts instead of narrowing the raw
+  // Update union. These getters safely return undefined for other update types.
+  const messageText = ctx.message?.text;
+  const callbackData = ctx.callbackQuery?.data;
+
+  const isManualTranslation = messageText?.startsWith("/translate") ?? false;
+
+  const pending = pendingCustomRefinements.get(userId);
+
+  const isCustomRefinementReply = Boolean(
+    pending &&
+    messageText &&
+    ctx.message?.reply_to_message?.message_id === pending.promptMessageId,
+  );
+
+  const isPreferredLanguageTranslation = Boolean(
+    messageText &&
+    !messageText.startsWith("/") &&
+    preferredLanguages.has(userId) &&
+    !isCustomRefinementReply,
+  );
+
+  const isWordBreakdown = callbackData?.startsWith("wordbreakdown:") ?? false;
+
+  const isToneRefinement = callbackData?.startsWith("refine:tone:") ?? false;
+
+  const isRateLimitedOperation =
+    isManualTranslation ||
+    isPreferredLanguageTranslation ||
+    isCustomRefinementReply ||
+    isWordBreakdown ||
+    isToneRefinement;
+
+  if (!isRateLimitedOperation) {
+    await next();
+    return;
+  }
+
+  const { result, release } = acquireRateLimit(userId);
+
+  if (!result.allowed) {
+    const wait = result.retryAfterSeconds ?? 1;
+
+    const message =
+      result.reason === "concurrent"
+        ? "⏳ You already have a request in progress. Please wait for it to finish."
+        : `⏳ You've reached the request limit. Please try again in ${wait} seconds.`;
+
+    if (ctx.callbackQuery) {
+      await ctx.answerCallbackQuery({
+        text: message,
+        show_alert: true,
+      });
+    } else {
+      await ctx.reply(message);
+    }
+
+    return;
+  }
+
+  try {
+    await next();
+  } finally {
+    release();
+  }
+});
+
 bot.command("start", async (ctx) => {
   await showLanguageMenu(ctx);
 });
@@ -363,10 +432,12 @@ bot.command("help", async (ctx) => {
       "Examples:\n" +
       "/translate ES Hello, how are you?\n" +
       "/translate FR ES Bonjour, comment allez-vous?\n\n" +
-      "You can also provide context:\n" +
+      "To include context, append | context: after your text:\n" +
+      "Note: If DeepL is unavailable, a fallback provider may be used. " +
+      "Your context may not be applied by the fallback provider.\n\n" +
       "/translate ES It's a wrap | context: the filming has finished\n\n" +
-      "Natural translation is provided by default. You can request Literal " +
-      "or Contextual alternatives using the buttons below a translation.\n\n" +
+      "Natural translation is provided by default. You can request a " +
+      "Word Breakdown to see individual word translations.\n\n" +
       "Use /settings to manage your pronunciation preferences.\n\n" +
       "Use /start to change your preferred language.",
   );
@@ -413,10 +484,14 @@ bot.command("translate", async (ctx) => {
   const firstToken = input.slice(0, firstSpace).trim();
   const remainingInput = input.slice(firstSpace + 1).trim();
 
-  const parsedLanguages = await parseManualLanguages(firstToken, remainingInput);
+  const parsedLanguages = await parseManualLanguages(
+    firstToken,
+    remainingInput,
+  );
+
   const { sourceLanguage } = parsedLanguages;
   const targetLanguage = parsedLanguages.targetLanguage;
-  let translationInput = parsedLanguages.translationInput;
+  const translationInput = parsedLanguages.translationInput;
 
   const contextMarker = /\s*\|\s*context:\s*/i;
   const markerMatch = contextMarker.exec(translationInput);
@@ -496,20 +571,17 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data.startsWith("alternative:")) {
-      const parts = data.split(":");
-      const styleValue = parts[1];
-      const sessionId = parts[2];
+    if (data.startsWith("wordbreakdown:")) {
+      const sessionId = data.slice("wordbreakdown:".length);
 
-      if (parts.length !== 3 || !isAlternativeStyle(styleValue) || !sessionId) {
+      if (!sessionId) {
         await ctx.answerCallbackQuery({
-          text: "Invalid translation request.",
+          text: "Invalid word breakdown request.",
           show_alert: true,
         });
         return;
       }
 
-      const style = styleValue;
       const request = getTranslationSession(sessionId, userId);
 
       if (!request) {
@@ -520,40 +592,55 @@ bot.on("callback_query:data", async (ctx) => {
         return;
       }
 
-      if (style === "contextual" && !request.context?.trim()) {
-        await ctx.answerCallbackQuery({
-          text: "Context is required for this translation style.",
-          show_alert: true,
-        });
-        return;
-      }
-
       await ctx.answerCallbackQuery({
-        text: `Generating ${style} translation...`,
+        text: "Breaking down each word...",
       });
 
       try {
-        const result = await translateStyle(request, style);
+        const result = await getWordBreakdown({
+          text: request.text,
+          targetLanguage: request.targetLanguage,
+          sourceLanguage: request.sourceLanguage,
+        });
 
-        const pronunciation = await getPronunciationGuide(
-          request,
-          result.translatedText,
-          userId,
+        const sourceLanguage =
+          formatLanguageName(
+            result.detectedSourceLanguage ?? request.sourceLanguage,
+          ) ?? "Source";
+
+        const targetLanguage =
+          formatLanguageName(request.targetLanguage) ??
+          request.targetLanguage.toUpperCase();
+
+        const lines = result.words.map(
+          (word, index) =>
+            `${index + 1}. ${word.originalWord} → ${word.translatedWord}`,
         );
 
-        const pronunciationText = pronunciation
-          ? `\n\n🔤 ${pronunciation.label}: ${pronunciation.text}`
-          : "";
+        const heading = `🔎 Word Breakdown · ${sourceLanguage} → ${targetLanguage}\n\n`;
 
-        const languageLabel = buildTranslationLanguageLabel(result, request);
+        const footer =
+          "\nEach word is translated independently. " +
+          "Translations may not form a natural sentence when combined.";
 
-        await ctx.reply(
-          `${STYLE_LABELS[result.style]} translation · ${languageLabel}\n\n` +
-            result.translatedText +
-            pronunciationText,
-        );
+        const maxMessageLength = 3500;
+        let message = heading;
+
+        for (const line of lines) {
+          if (
+            message.length + line.length + footer.length + 1 >
+            maxMessageLength
+          ) {
+            await ctx.reply(message);
+            message = "";
+          }
+
+          message += `${line}\n`;
+        }
+
+        await ctx.reply(message + footer);
       } catch (error) {
-        console.error("Alternative translation error:", error);
+        console.error("Word breakdown error:", error);
         await ctx.reply(getTranslationErrorMessage(error));
       }
 
@@ -746,8 +833,10 @@ bot.on("callback_query:data", async (ctx) => {
           "You can also use:\n" +
           "/translate ES Hello\n" +
           "/translate FR ES Bonjour\n\n" +
-          "Add context with:\n" +
+          "To include context, append | context: after your text:\n" +
           "/translate ES It's a wrap | context: the filming has finished\n\n" +
+          "Natural translation is provided by default. Use Word Breakdown " +
+          "to see individual word translations.\n\n" +
           "Use /settings to manage your pronunciation preferences.",
       );
 

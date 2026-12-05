@@ -17,14 +17,8 @@ interface DeepLResponse {
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const STYLE_INSTRUCTIONS: Record<TranslationStyle, string> = {
-  literal:
-    "Translate as literally as possible. Preserve the original wording, sentence structure and expressions where possible. Do not unnecessarily paraphrase.",
-
   natural:
-    "Produce a fluent, natural translation that sounds like it was originally written by a native speaker. Preserve the original meaning and tone.",
-
-  contextual:
-    "Adapt the translation to the supplied context. Preserve the intended meaning and tone. Do not invent details or assumptions beyond the supplied context.",
+    "Produce a fluent, natural translation that sounds like it was originally written by a native speaker. Preserve the original meaning, tone and intent. Adapt idioms, expressions and sentence structure where necessary to make the translation sound natural in the target language.",
 };
 
 const TONE_INSTRUCTIONS: Record<TranslationTone, string> = {
@@ -41,9 +35,6 @@ const TONE_INSTRUCTIONS: Record<TranslationTone, string> = {
     "Use a clear, polished and professional tone suitable for workplace or academic communication. Avoid unnecessary jargon.",
 };
 
-// DeepL can apply free-text custom instructions to these target languages.
-// Keeping this list explicit avoids sending unsupported fields to other
-// languages and gives the interface a simple place to enable refinement later.
 const CUSTOM_INSTRUCTION_LANGUAGES = new Set([
   "de",
   "en",
@@ -131,13 +122,6 @@ export async function translateWithDeepL(
     }
   }
 
-  if (style === "contextual" && !request.context?.trim()) {
-    throw new TranslationError(
-      "MISSING_CONTEXT",
-      "Context is required for contextual translation.",
-    );
-  }
-
   const body: Record<string, unknown> = {
     text: [request.text],
     target_lang: request.targetLanguage.toUpperCase(),
@@ -155,8 +139,8 @@ export async function translateWithDeepL(
     body.source_lang = request.sourceLanguage.toUpperCase();
   }
 
-  if (style === "contextual" && request.context) {
-    body.context = request.context;
+  if (request.context?.trim()) {
+    body.context = request.context.trim();
   }
 
   let response: Response;

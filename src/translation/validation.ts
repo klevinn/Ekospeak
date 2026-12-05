@@ -67,7 +67,10 @@ export async function validateTranslationRequest(
 
   if (request.context !== undefined) {
     if (!request.context.trim()) {
-      throw new TranslationError("MISSING_CONTEXT", "Context cannot be empty.");
+      throw new TranslationError(
+        "MISSING_CONTEXT",
+        "Please provide context or omit the context option.",
+      );
     }
 
     if (request.context.length > MAX_CONTEXT_LENGTH) {

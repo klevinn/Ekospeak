@@ -11,11 +11,13 @@ import {
   translateWithDeepL,
   supportsCustomInstructions,
 } from "../providers/deepl.provider.js";
+
 import { translateText as translateWithMyMemory } from "../providers/my-memory.provider.js";
+
 import { validateTranslationRequest } from "./validation.js";
 import { TranslationError } from "./errors.js";
 
-const STYLES: TranslationStyle[] = ["literal", "natural", "contextual"];
+const STYLES: TranslationStyle[] = ["natural"];
 
 function shouldAttemptFallback(error: unknown): boolean {
   if (!(error instanceof TranslationError)) {
@@ -32,11 +34,21 @@ export async function translate(
 ): Promise<TranslationResult> {
   await validateTranslationRequest(request);
 
+  let deeplError: unknown;
+
   try {
-    return await translateWithDeepL(request);
-  } catch (deeplError) {
-    if (!shouldAttemptFallback(deeplError)) {
-      throw deeplError;
+    const result = await translateWithDeepL(request);
+
+    return {
+      ...result,
+      provider: "deepl",
+      contextApplied: Boolean(request.context?.trim()),
+    };
+  } catch (error) {
+    deeplError = error;
+
+    if (!shouldAttemptFallback(error)) {
+      throw error;
     }
 
     console.warn("DeepL temporarily failed. Attempting MyMemory fallback.");
@@ -50,7 +62,7 @@ export async function translate(
       "All translation providers failed.",
       {
         cause: new AggregateError(
-          [myMemoryError],
+          [deeplError, myMemoryError],
           "DeepL and MyMemory translation attempts failed.",
         ),
       },
@@ -113,8 +125,6 @@ export async function refineTranslation(
 ): Promise<TranslationResult> {
   await validateTranslationRequest(request);
 
-  // The bot only presents refinement controls for supported target languages,
-  // and this guard keeps the provider API safe for direct service callers too.
   if (!supportsCustomInstructions(request.targetLanguage)) {
     throw new TranslationError(
       "INVALID_INPUT",

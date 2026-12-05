@@ -1,4 +1,3 @@
-
 import type {
   TranslationRequest,
   TranslationResult,
@@ -39,15 +38,14 @@ export async function translateText(
 
   const data = (await response.json()) as MyMemoryResponse;
 
-  if (
-    data.responseStatus !== 200 ||
-    !data.responseData?.translatedText
-  ) {
+  if (data.responseStatus !== 200 || !data.responseData?.translatedText) {
     throw new Error(data.responseDetails ?? "Translation failed.");
   }
 
   return {
     style: "natural",
     translatedText: data.responseData.translatedText,
+    provider: "mymemory",
+    contextApplied: false,
   };
 }

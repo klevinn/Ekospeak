@@ -13,7 +13,7 @@ export function getTranslationErrorMessage(error: unknown): string {
       return "I can't translate into that language yet. Try another one.";
 
     case "MISSING_CONTEXT":
-      return "Please add context for a contextual translation.";
+      return "Please provide context or leave the context option empty.";
 
     case "TEXT_TOO_LONG":
       return "That text is too long. Shorten it and try again.";
