@@ -13,6 +13,18 @@ const MAX_CONTEXT_LENGTH = 2_000;
 export async function validateTranslationRequest(
   request: TranslationRequest,
 ): Promise<void> {
+  // Validate the request structure before accessing its properties.
+  if (typeof request !== "object" || request === null) {
+    throw new TranslationError("INVALID_INPUT", "Invalid translation request.");
+  }
+
+  if (typeof request.text !== "string") {
+    throw new TranslationError(
+      "INVALID_INPUT",
+      "Translation text must be a string.",
+    );
+  }
+
   if (!request.text.trim()) {
     throw new TranslationError(
       "INVALID_INPUT",
@@ -24,6 +36,13 @@ export async function validateTranslationRequest(
     throw new TranslationError(
       "TEXT_TOO_LONG",
       `Text exceeds the ${MAX_TEXT_LENGTH} character limit.`,
+    );
+  }
+
+  if (typeof request.targetLanguage !== "string") {
+    throw new TranslationError(
+      "INVALID_INPUT",
+      "Target language must be a string.",
     );
   }
 
@@ -46,6 +65,13 @@ export async function validateTranslationRequest(
   }
 
   if (request.sourceLanguage !== undefined) {
+    if (typeof request.sourceLanguage !== "string") {
+      throw new TranslationError(
+        "INVALID_INPUT",
+        "Source language must be a string.",
+      );
+    }
+
     if (!request.sourceLanguage.trim()) {
       throw new TranslationError(
         "INVALID_INPUT",
@@ -66,6 +92,10 @@ export async function validateTranslationRequest(
   }
 
   if (request.context !== undefined) {
+    if (typeof request.context !== "string") {
+      throw new TranslationError("INVALID_INPUT", "Context must be a string.");
+    }
+
     if (!request.context.trim()) {
       throw new TranslationError(
         "MISSING_CONTEXT",

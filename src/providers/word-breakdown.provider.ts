@@ -2,11 +2,13 @@ import type { WordBreakdownRequest } from "../translation/types.js";
 
 import { TranslationError } from "../translation/errors.js";
 
+interface DeepLWordTranslation {
+  text: string;
+  detected_source_language?: string;
+}
+
 interface DeepLWordResponse {
-  translations?: {
-    text: string;
-    detected_source_language?: string;
-  }[];
+  translations: DeepLWordTranslation[];
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -43,6 +45,73 @@ function createApiError(status: number): TranslationError {
         `DeepL returned an unexpected status code: ${status}.`,
       );
   }
+}
+
+function validateWordResponse(
+  data: unknown,
+  expectedCount: number,
+): DeepLWordResponse {
+  if (typeof data !== "object" || data === null) {
+    throw new TranslationError(
+      "UNKNOWN_ERROR",
+      "DeepL returned an invalid word breakdown response.",
+    );
+  }
+
+  const response = data as Record<string, unknown>;
+
+  if (!Array.isArray(response.translations)) {
+    throw new TranslationError(
+      "EMPTY_TRANSLATION",
+      "DeepL returned an incomplete word breakdown.",
+    );
+  }
+
+  if (response.translations.length !== expectedCount) {
+    throw new TranslationError(
+      "EMPTY_TRANSLATION",
+      "DeepL returned an incomplete word breakdown.",
+    );
+  }
+
+  const translations: DeepLWordTranslation[] = [];
+
+  for (const item of response.translations) {
+    if (typeof item !== "object" || item === null) {
+      throw new TranslationError(
+        "UNKNOWN_ERROR",
+        "DeepL returned an invalid word translation entry.",
+      );
+    }
+
+    const entry = item as Record<string, unknown>;
+
+    if (typeof entry.text !== "string" || !entry.text.trim()) {
+      throw new TranslationError(
+        "EMPTY_TRANSLATION",
+        "DeepL returned an empty word translation.",
+      );
+    }
+
+    if (
+      entry.detected_source_language !== undefined &&
+      typeof entry.detected_source_language !== "string"
+    ) {
+      throw new TranslationError(
+        "UNKNOWN_ERROR",
+        "DeepL returned an invalid detected source language.",
+      );
+    }
+
+    translations.push({
+      text: entry.text,
+      detected_source_language: entry.detected_source_language as
+        | string
+        | undefined,
+    });
+  }
+
+  return { translations };
 }
 
 async function translateWordBatch(
@@ -92,8 +161,10 @@ async function translateWordBatch(
     throw createApiError(response.status);
   }
 
+  let data: unknown;
+
   try {
-    return (await response.json()) as DeepLWordResponse;
+    data = await response.json();
   } catch (error) {
     throw new TranslationError(
       "UNKNOWN_ERROR",
@@ -101,6 +172,8 @@ async function translateWordBatch(
       { cause: error },
     );
   }
+
+  return validateWordResponse(data, words.length);
 }
 
 export async function translateWordsWithDeepL(
@@ -110,10 +183,14 @@ export async function translateWordsWithDeepL(
   translatedWords: string[];
   detectedSourceLanguage?: string;
 }> {
-  if (words.length === 0) {
+  if (
+    !Array.isArray(words) ||
+    words.length === 0 ||
+    !words.every((word) => typeof word === "string" && word.trim().length > 0)
+  ) {
     throw new TranslationError(
       "INVALID_INPUT",
-      "There are no words to translate.",
+      "There are no valid words to translate.",
     );
   }
 
@@ -124,23 +201,8 @@ export async function translateWordsWithDeepL(
     const batch = words.slice(index, index + WORDS_PER_BATCH);
 
     const result = await translateWordBatch(batch, request);
-    const translations = result.translations;
 
-    if (!translations || translations.length !== batch.length) {
-      throw new TranslationError(
-        "EMPTY_TRANSLATION",
-        "DeepL returned an incomplete word breakdown.",
-      );
-    }
-
-    for (const translation of translations) {
-      if (!translation.text) {
-        throw new TranslationError(
-          "EMPTY_TRANSLATION",
-          "DeepL returned an empty word translation.",
-        );
-      }
-
+    for (const translation of result.translations) {
       translatedWords.push(translation.text);
 
       detectedSourceLanguage ??= translation.detected_source_language;

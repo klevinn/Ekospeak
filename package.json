@@ -5,7 +5,7 @@
   "license": "MIT",
   "main": "dist/bot.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx src/test/test-runner.ts",
     "dev": "tsx watch src/bot.ts",
     "build": "tsc",
     "start": "node dist/bot.js"

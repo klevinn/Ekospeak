@@ -28,10 +28,23 @@ export async function getWordBreakdown(
   const { translatedWords, detectedSourceLanguage } =
     await translateWordsWithDeepL(originalWords, request);
 
+  // Ensure every original word has a corresponding translation.
+  if (
+    translatedWords.length !== originalWords.length ||
+    !translatedWords.every(
+      (word) => typeof word === "string" && word.trim().length > 0,
+    )
+  ) {
+    throw new TranslationError(
+      "EMPTY_TRANSLATION",
+      "The word breakdown could not be completed.",
+    );
+  }
+
   return {
     words: originalWords.map((originalWord, index) => ({
       originalWord,
-      translatedWord: translatedWords[index] ?? "",
+      translatedWord: translatedWords[index]!,
     })),
     detectedSourceLanguage,
   };
