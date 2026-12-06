@@ -8,6 +8,7 @@ export type TranslationErrorCode =
   | "RATE_LIMITED"
   | "PROVIDER_UNAVAILABLE"
   | "NETWORK_ERROR"
+  | "REQUEST_TIMEOUT"
   | "EMPTY_TRANSLATION"
   | "QUOTA_EXCEEDED"
   | "UNKNOWN_ERROR";

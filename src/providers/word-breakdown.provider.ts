@@ -14,6 +14,13 @@ interface DeepLWordResponse {
 const REQUEST_TIMEOUT_MS = 15_000;
 const WORDS_PER_BATCH = 50;
 
+function isTimeoutError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  );
+}
+
 function createApiError(status: number): TranslationError {
   switch (status) {
     case 401:
@@ -62,8 +69,8 @@ function validateWordResponse(
 
   if (!Array.isArray(response.translations)) {
     throw new TranslationError(
-      "EMPTY_TRANSLATION",
-      "DeepL returned an incomplete word breakdown.",
+      "UNKNOWN_ERROR",
+      "DeepL returned an invalid word breakdown response.",
     );
   }
 
@@ -152,6 +159,14 @@ async function translateWordBatch(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new TranslationError(
+        "REQUEST_TIMEOUT",
+        "DeepL word translation timed out.",
+        { cause: error },
+      );
+    }
+
     throw new TranslationError("NETWORK_ERROR", "Could not connect to DeepL.", {
       cause: error,
     });

@@ -45,27 +45,85 @@ if (!token) {
 
 const bot = new Bot(token);
 
-// Temporary in-memory storage for user language preferences.
 const preferredLanguages = new Map<number, string>();
-
-// Temporary in-memory storage for user preferences.
 const pronunciationPreferences = new Map<number, boolean>();
 
 interface PendingCustomRefinement {
   sessionId: string;
+  chatId: number;
   promptMessageId: number;
   expiresAt: number;
 }
 
-// Keep custom refinement replies short-lived so they cannot be used on an
-// unrelated message after the prompt has expired or the session has changed.
 const pendingCustomRefinements = new Map<number, PendingCustomRefinement>();
 
 const CUSTOM_REFINEMENT_DURATION_MS = 5 * 60 * 1000;
 const MAX_CUSTOM_INSTRUCTION_LENGTH = 300;
+const MAX_PENDING_CUSTOM_REFINEMENTS = 1000;
+const LANGUAGES_PER_PAGE = 8;
+
+// Session IDs are generated using crypto.randomUUID().
+const SESSION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const LANGUAGE_CODE_PATTERN = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/;
+
+const TONE_VALUES = ["formal", "casual", "friendly", "professional"] as const;
+
+function isValidSessionId(value: string | undefined): value is string {
+  return value !== undefined && SESSION_ID_PATTERN.test(value);
+}
+
+function isValidLanguageCode(value: string): boolean {
+  return LANGUAGE_CODE_PATTERN.test(value);
+}
+
+function isTranslationTone(
+  value: string | undefined,
+): value is TranslationTone {
+  return (
+    value === "formal" ||
+    value === "casual" ||
+    value === "friendly" ||
+    value === "professional"
+  );
+}
 
 function isPronunciationEnabled(userId: number): boolean {
   return pronunciationPreferences.get(userId) ?? true;
+}
+
+function removeExpiredPendingCustomRefinements(exceptUserId?: number): void {
+  const now = Date.now();
+
+  for (const [userId, pending] of pendingCustomRefinements) {
+    if (userId === exceptUserId) {
+      continue;
+    }
+
+    if (now >= pending.expiresAt) {
+      pendingCustomRefinements.delete(userId);
+    }
+  }
+}
+
+function storePendingCustomRefinement(
+  userId: number,
+  pending: PendingCustomRefinement,
+): void {
+  removeExpiredPendingCustomRefinements(userId);
+
+  pendingCustomRefinements.delete(userId);
+
+  if (pendingCustomRefinements.size >= MAX_PENDING_CUSTOM_REFINEMENTS) {
+    const oldestUserId = pendingCustomRefinements.keys().next().value;
+
+    if (oldestUserId !== undefined) {
+      pendingCustomRefinements.delete(oldestUserId);
+    }
+  }
+
+  pendingCustomRefinements.set(userId, pending);
 }
 
 function buildSettingsKeyboard(enabled: boolean): InlineKeyboard {
@@ -91,17 +149,6 @@ const TONE_LABELS: Record<TranslationTone, string> = {
   professional: "Professional",
 };
 
-function isTranslationTone(
-  value: string | undefined,
-): value is TranslationTone {
-  return (
-    value === "formal" ||
-    value === "casual" ||
-    value === "friendly" ||
-    value === "professional"
-  );
-}
-
 function buildRefinementKeyboard(sessionId: string): InlineKeyboard {
   return new InlineKeyboard()
     .text("Formal", `refine:tone:formal:${sessionId}`)
@@ -113,10 +160,6 @@ function buildRefinementKeyboard(sessionId: string): InlineKeyboard {
     .text("✏️ Custom instructions", `refine:custom:${sessionId}`);
 }
 
-/**
- * Converts a language code into a readable English language name.
- * Examples: FR -> French, JA -> Japanese, ZH -> Chinese.
- */
 function formatLanguageName(languageCode?: string): string | undefined {
   if (!languageCode?.trim()) {
     return undefined;
@@ -136,10 +179,6 @@ function formatLanguageName(languageCode?: string): string | undefined {
   }
 }
 
-/**
- * Builds the language information displayed above a translation.
- * Does not guess when the provider has not identified the source language.
- */
 function buildTranslationLanguageLabel(
   result: TranslationResult,
   request: TranslationRequest,
@@ -190,9 +229,6 @@ async function parseManualLanguages(
     };
   }
 
-  // A three-part command is only treated as source + target when both words
-  // are recognized DeepL language codes. This prevents ordinary text beginning
-  // with an uppercase word from being mistaken for a language pair.
   const [sourceIsSupported, targetIsSupported] = await Promise.all([
     isSupportedSourceLanguage(firstToken),
     isSupportedTargetLanguage(secondToken),
@@ -247,7 +283,6 @@ async function sendNaturalTranslation(
 ) {
   const result = await translate(request);
 
-  // Identify the Telegram user.
   const userId = ctx.from?.id;
 
   if (userId === undefined) {
@@ -255,7 +290,6 @@ async function sendNaturalTranslation(
     return;
   }
 
-  // Generate pronunciation only if the user's preference allows it.
   const pronunciation = await getPronunciationGuide(
     request,
     result.translatedText,
@@ -273,7 +307,6 @@ async function sendNaturalTranslation(
         : "\n\n⚠️ DeepL was unavailable, so this translation was provided by MyMemory. The result may differ in quality."
       : "";
 
-  // Create a session for Word Breakdown and refinement actions.
   const sessionId = createTranslationSession(request, userId);
 
   const keyboard = new InlineKeyboard().text(
@@ -323,12 +356,10 @@ async function getPronunciationGuide(
     return undefined;
   }
 
-  const language = targetLanguage;
-
   try {
     const result = await transliterate({
       text: translatedText,
-      language,
+      language: targetLanguage,
     });
 
     return {
@@ -336,10 +367,14 @@ async function getPronunciationGuide(
       text: result.transliteratedText,
     };
   } catch (error) {
-    console.warn(`${language} transliteration failed:`, error);
+    console.warn(`${targetLanguage} transliteration failed:`, error);
     return undefined;
   }
 }
+
+// -----------------------------------------------------------------------------
+// Rate-limiting middleware
+// -----------------------------------------------------------------------------
 
 bot.use(async (ctx, next) => {
   const userId = ctx.from?.id;
@@ -349,18 +384,20 @@ bot.use(async (ctx, next) => {
     return;
   }
 
-  // Use grammY's typed context shortcuts instead of narrowing the raw
-  // Update union. These getters safely return undefined for other update types.
   const messageText = ctx.message?.text;
   const callbackData = ctx.callbackQuery?.data;
 
   const isManualTranslation = messageText?.startsWith("/translate") ?? false;
 
+  removeExpiredPendingCustomRefinements(userId);
+
   const pending = pendingCustomRefinements.get(userId);
 
   const isCustomRefinementReply = Boolean(
     pending &&
+    Date.now() < pending.expiresAt &&
     messageText &&
+    ctx.chat?.id === pending.chatId &&
     ctx.message?.reply_to_message?.message_id === pending.promptMessageId,
   );
 
@@ -371,9 +408,17 @@ bot.use(async (ctx, next) => {
     !isCustomRefinementReply,
   );
 
-  const isWordBreakdown = callbackData?.startsWith("wordbreakdown:") ?? false;
+  const isWordBreakdown =
+    callbackData !== undefined &&
+    /^wordbreakdown:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      callbackData,
+    );
 
-  const isToneRefinement = callbackData?.startsWith("refine:tone:") ?? false;
+  const isToneRefinement =
+    callbackData !== undefined &&
+    /^refine:tone:(formal|casual|friendly|professional):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      callbackData,
+    );
 
   const isRateLimitedOperation =
     isManualTranslation ||
@@ -415,6 +460,10 @@ bot.use(async (ctx, next) => {
     release();
   }
 });
+
+// -----------------------------------------------------------------------------
+// Commands
+// -----------------------------------------------------------------------------
 
 bot.command("start", async (ctx) => {
   await showLanguageMenu(ctx);
@@ -532,37 +581,56 @@ bot.command("translate", async (ctx) => {
   }
 });
 
+// -----------------------------------------------------------------------------
+// Callback query handling
+// -----------------------------------------------------------------------------
+
 bot.on("callback_query:data", async (ctx) => {
   const data = ctx.callbackQuery.data;
   const userId = ctx.from?.id;
 
-  if (userId === undefined) {
-    await ctx.answerCallbackQuery({
-      text: "Unable to identify the user.",
-      show_alert: true,
-    });
-    return;
-  }
+  let callbackAnswered = false;
+
+  // Centralise callback acknowledgement so each callback is answered at most
+  // once. This also prevents the catch block from answering an already-answered
+  // callback query.
+  const answerCallback = async (
+    text?: string,
+    showAlert = false,
+  ): Promise<void> => {
+    if (callbackAnswered) {
+      return;
+    }
+
+    callbackAnswered = true;
+
+    if (text) {
+      await ctx.answerCallbackQuery({
+        text,
+        show_alert: showAlert,
+      });
+    } else {
+      await ctx.answerCallbackQuery();
+    }
+  };
 
   try {
-    if (data.startsWith("settings:pronunciation:")) {
-      const setting = data.split(":")[2];
+    if (userId === undefined) {
+      await answerCallback("Unable to identify the user.", true);
+      return;
+    }
 
-      if (setting !== "on" && setting !== "off") {
-        await ctx.answerCallbackQuery({
-          text: "Invalid setting.",
-          show_alert: true,
-        });
-        return;
-      }
+    // Settings callback: exact format required.
+    const settingsMatch = /^settings:pronunciation:(on|off)$/.exec(data);
 
-      const enabled = setting === "on";
+    if (settingsMatch) {
+      const enabled = settingsMatch[1] === "on";
 
       pronunciationPreferences.set(userId, enabled);
 
-      await ctx.answerCallbackQuery({
-        text: `Pronunciation guides ${enabled ? "enabled" : "disabled"}.`,
-      });
+      await answerCallback(
+        `Pronunciation guides ${enabled ? "enabled" : "disabled"}.`,
+      );
 
       await ctx.editMessageText(buildSettingsMessage(enabled), {
         reply_markup: buildSettingsKeyboard(enabled),
@@ -571,30 +639,26 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data.startsWith("wordbreakdown:")) {
-      const sessionId = data.slice("wordbreakdown:".length);
+    // Word Breakdown callback: requires a valid UUID.
+    const wordBreakdownMatch =
+      /^wordbreakdown:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(
+        data,
+      );
 
-      if (!sessionId) {
-        await ctx.answerCallbackQuery({
-          text: "Invalid word breakdown request.",
-          show_alert: true,
-        });
-        return;
-      }
+    if (wordBreakdownMatch) {
+      const sessionId = wordBreakdownMatch[1];
 
       const request = getTranslationSession(sessionId, userId);
 
       if (!request) {
-        await ctx.answerCallbackQuery({
-          text: "This translation session has expired or is unavailable.",
-          show_alert: true,
-        });
+        await answerCallback(
+          "This translation session has expired or is unavailable.",
+          true,
+        );
         return;
       }
 
-      await ctx.answerCallbackQuery({
-        text: "Breaking down each word...",
-      });
+      await answerCallback("Breaking down each word...");
 
       try {
         const result = await getWordBreakdown({
@@ -647,37 +711,38 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data.startsWith("refine:")) {
-      const parts = data.split(":");
-      const action = parts[1];
+    // Refinement callbacks: each action has a strict format.
+    const refinementMatch =
+      /^refine:(menu|custom):([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(
+        data,
+      );
 
-      const sessionId = action === "tone" ? parts[3] : parts[2];
+    const toneRefinementMatch =
+      /^refine:tone:(formal|casual|friendly|professional):([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(
+        data,
+      );
 
-      if (
-        !sessionId ||
-        (action === "tone" && parts.length !== 4) ||
-        (action !== "tone" && action !== "menu" && action !== "custom")
-      ) {
-        await ctx.answerCallbackQuery({
-          text: "Invalid refinement request.",
-          show_alert: true,
-        });
+    if (refinementMatch || toneRefinementMatch) {
+      const action = refinementMatch?.[1] ?? "tone";
+      const sessionId = refinementMatch?.[2] ?? toneRefinementMatch?.[2];
+
+      if (!isValidSessionId(sessionId)) {
+        await answerCallback("Invalid refinement request.", true);
         return;
       }
 
       const request = getTranslationSession(sessionId, userId);
 
       if (!request) {
-        await ctx.answerCallbackQuery({
-          text: "This translation session has expired or is unavailable.",
-          show_alert: true,
-        });
+        await answerCallback(
+          "This translation session has expired or is unavailable.",
+          true,
+        );
         return;
       }
 
-      // Open the combined refinement menu.
       if (action === "menu") {
-        await ctx.answerCallbackQuery();
+        await answerCallback();
 
         await ctx.editMessageReplyMarkup({
           reply_markup: buildRefinementKeyboard(sessionId),
@@ -686,9 +751,15 @@ bot.on("callback_query:data", async (ctx) => {
         return;
       }
 
-      // Ask the user to provide a custom instruction.
       if (action === "custom") {
-        await ctx.answerCallbackQuery();
+        const chatId = ctx.chat?.id;
+
+        if (chatId === undefined) {
+          await answerCallback("Unable to identify this chat.", true);
+          return;
+        }
+
+        await answerCallback();
 
         const prompt = await ctx.reply(
           "✏️ **Custom refinement**\n\n" +
@@ -701,8 +772,9 @@ bot.on("callback_query:data", async (ctx) => {
           },
         );
 
-        pendingCustomRefinements.set(userId, {
+        storePendingCustomRefinement(userId, {
           sessionId,
+          chatId,
           promptMessageId: prompt.message_id,
           expiresAt: Date.now() + CUSTOM_REFINEMENT_DURATION_MS,
         });
@@ -710,21 +782,16 @@ bot.on("callback_query:data", async (ctx) => {
         return;
       }
 
-      const toneValue = parts[2];
+      const toneValue = toneRefinementMatch?.[1];
 
       if (!isTranslationTone(toneValue)) {
-        await ctx.answerCallbackQuery({
-          text: "Invalid tone selection.",
-          show_alert: true,
-        });
+        await answerCallback("Invalid tone selection.", true);
         return;
       }
 
       const tone = toneValue;
 
-      await ctx.answerCallbackQuery({
-        text: `Generating ${tone} translation...`,
-      });
+      await answerCallback(`Generating ${tone} translation...`);
 
       try {
         const result = await refineTranslation(request, {
@@ -757,33 +824,43 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data.startsWith("language:")) {
-      const languageCode = data.slice("language:".length);
+    // Language selection callback.
+    const languageMatch =
+      /^language:([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)$/.exec(data);
+
+    if (languageMatch) {
+      const languageCode = languageMatch[1];
+
+      // Acknowledge before the provider lookup.
+      await answerCallback();
 
       const supported = await isSupportedTargetLanguage(languageCode);
 
       if (!supported) {
-        await ctx.answerCallbackQuery({
-          text: "This language is no longer available.",
-          show_alert: true,
-        });
+        await ctx.reply(
+          "This language is no longer available. Please open the language menu again.",
+        );
         return;
       }
 
-      preferredLanguages.set(userId, languageCode);
-
       const languages = await getLanguages();
+
       const selectedLanguage = languages.find(
         (language) =>
           language.lang.toUpperCase() === languageCode.toUpperCase(),
       );
 
-      await ctx.answerCallbackQuery({
-        text: "Language preference saved!",
-      });
+      if (!selectedLanguage) {
+        await ctx.reply(
+          "This language is no longer available. Please open the language menu again.",
+        );
+        return;
+      }
+
+      preferredLanguages.set(userId, selectedLanguage.lang);
 
       await ctx.editMessageText(
-        `Your preferred language is now ${selectedLanguage?.name ?? languageCode}.\n\n` +
+        `Your preferred language is now ${selectedLanguage.name}.\n\n` +
           "You can send me text directly to translate it.",
         {
           reply_markup: buildLanguageConfirmationKeyboard(),
@@ -793,17 +870,32 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    if (data.startsWith("languages:")) {
-      const page = Number(data.slice("languages:".length));
+    // Language pagination callback.
+    const paginationMatch = /^languages:(0|[1-9]\d*)$/.exec(data);
 
-      if (!Number.isInteger(page) || page < 0) {
-        await ctx.answerCallbackQuery();
+    if (paginationMatch) {
+      const page = Number(paginationMatch[1]);
+
+      if (!Number.isSafeInteger(page)) {
+        await answerCallback("Invalid language page.", true);
         return;
       }
 
-      const languages = await getLanguages();
+      // Acknowledge before loading the language list.
+      await answerCallback();
 
-      await ctx.answerCallbackQuery();
+      const languages = await getLanguages();
+      const totalPages = Math.ceil(languages.length / LANGUAGES_PER_PAGE);
+
+      if (totalPages === 0 || page >= totalPages) {
+        await ctx.editMessageText(
+          "That language page is no longer available. Please reopen the language menu.",
+          {
+            reply_markup: buildCommonLanguageKeyboard(languages),
+          },
+        );
+        return;
+      }
 
       await ctx.editMessageText("🌍 Choose a target language:", {
         reply_markup: buildLanguagePageKeyboard(languages, page),
@@ -812,10 +904,11 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
+    // Static callbacks.
     if (data === "language_menu") {
-      const languages = await getLanguages();
+      await answerCallback();
 
-      await ctx.answerCallbackQuery();
+      const languages = await getLanguages();
 
       await ctx.editMessageText("🌍 Choose your preferred target language:", {
         reply_markup: buildCommonLanguageKeyboard(languages),
@@ -825,7 +918,7 @@ bot.on("callback_query:data", async (ctx) => {
     }
 
     if (data === "show_help") {
-      await ctx.answerCallbackQuery();
+      await answerCallback();
 
       await ctx.editMessageText(
         "🌍 Ekospeak Help\n\n" +
@@ -844,9 +937,7 @@ bot.on("callback_query:data", async (ctx) => {
     }
 
     if (data === "close_menu") {
-      await ctx.answerCallbackQuery({
-        text: "You're all set!",
-      });
+      await answerCallback("You're all set!");
 
       await ctx.editMessageReplyMarkup({
         reply_markup: { inline_keyboard: [] },
@@ -855,16 +946,33 @@ bot.on("callback_query:data", async (ctx) => {
       return;
     }
 
-    await ctx.answerCallbackQuery();
+    // Anything not matching an explicitly supported callback format is rejected.
+    await answerCallback(
+      "This button is invalid or no longer supported.",
+      true,
+    );
   } catch (error) {
     console.error("Callback query error:", error);
 
-    await ctx.answerCallbackQuery({
-      text: "Something went wrong. Please try again.",
-      show_alert: true,
-    });
+    if (!callbackAnswered) {
+      try {
+        await answerCallback("Something went wrong. Please try again.", true);
+      } catch (answerError) {
+        console.error("Unable to answer callback query:", answerError);
+      }
+    } else {
+      try {
+        await ctx.reply("Something went wrong. Please try again.");
+      } catch (replyError) {
+        console.error("Unable to send callback error message:", replyError);
+      }
+    }
   }
 });
+
+// -----------------------------------------------------------------------------
+// Text message handling
+// -----------------------------------------------------------------------------
 
 bot.on("message:text", async (ctx) => {
   const userId = ctx.from?.id;
@@ -876,21 +984,20 @@ bot.on("message:text", async (ctx) => {
   const pending = pendingCustomRefinements.get(userId);
 
   if (pending) {
-    // Remove expired prompts.
+    const isReplyToPendingPrompt =
+      ctx.chat.id === pending.chatId &&
+      ctx.message.reply_to_message?.message_id === pending.promptMessageId;
+
     if (Date.now() >= pending.expiresAt) {
       pendingCustomRefinements.delete(userId);
 
-      if (
-        ctx.message.reply_to_message?.message_id === pending.promptMessageId
-      ) {
+      if (isReplyToPendingPrompt) {
         await ctx.reply(
           "This custom refinement prompt has expired. Please open Refine translation again.",
         );
         return;
       }
-    } else if (
-      ctx.message.reply_to_message?.message_id === pending.promptMessageId
-    ) {
+    } else if (isReplyToPendingPrompt) {
       const instruction = ctx.message.text.trim();
 
       if (!instruction) {
@@ -916,6 +1023,7 @@ bot.on("message:text", async (ctx) => {
         return;
       }
 
+      // Consume the prompt before making the API request.
       pendingCustomRefinements.delete(userId);
 
       try {

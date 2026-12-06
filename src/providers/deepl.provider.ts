@@ -101,6 +101,13 @@ function createApiError(status: number): TranslationError {
   }
 }
 
+function isTimeoutError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  );
+}
+
 function validateTranslationResponse(data: unknown): DeepLResponse {
   if (typeof data !== "object" || data === null) {
     throw new TranslationError(
@@ -113,11 +120,11 @@ function validateTranslationResponse(data: unknown): DeepLResponse {
 
   if (
     !Array.isArray(response.translations) ||
-    response.translations.length === 0
+    response.translations.length !== 1
   ) {
     throw new TranslationError(
       "EMPTY_TRANSLATION",
-      "DeepL returned an empty translation.",
+      "DeepL returned an empty or unexpected translation response.",
     );
   }
 
@@ -245,6 +252,14 @@ export async function translateWithDeepL(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new TranslationError(
+        "REQUEST_TIMEOUT",
+        "DeepL request timed out.",
+        { cause: error },
+      );
+    }
+
     throw new TranslationError("NETWORK_ERROR", "Could not connect to DeepL.", {
       cause: error,
     });
