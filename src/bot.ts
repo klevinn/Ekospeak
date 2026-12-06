@@ -37,6 +37,12 @@ import { getWordBreakdown } from "./translation/word-breakdown.service.js";
 
 import { acquireRateLimit } from "./translation/rate-limiter.js";
 
+import {
+  isValidSessionId,
+  isTranslationTone,
+  parseCallbackData,
+} from "./translation/callback-validation.js";
+
 const token = process.env.BOT_TOKEN;
 
 if (!token) {
@@ -61,33 +67,6 @@ const CUSTOM_REFINEMENT_DURATION_MS = 5 * 60 * 1000;
 const MAX_CUSTOM_INSTRUCTION_LENGTH = 300;
 const MAX_PENDING_CUSTOM_REFINEMENTS = 1000;
 const LANGUAGES_PER_PAGE = 8;
-
-// Session IDs are generated using crypto.randomUUID().
-const SESSION_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-const LANGUAGE_CODE_PATTERN = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/;
-
-const TONE_VALUES = ["formal", "casual", "friendly", "professional"] as const;
-
-function isValidSessionId(value: string | undefined): value is string {
-  return value !== undefined && SESSION_ID_PATTERN.test(value);
-}
-
-function isValidLanguageCode(value: string): boolean {
-  return LANGUAGE_CODE_PATTERN.test(value);
-}
-
-function isTranslationTone(
-  value: string | undefined,
-): value is TranslationTone {
-  return (
-    value === "formal" ||
-    value === "casual" ||
-    value === "friendly" ||
-    value === "professional"
-  );
-}
 
 function isPronunciationEnabled(userId: number): boolean {
   return pronunciationPreferences.get(userId) ?? true;
@@ -408,17 +387,11 @@ bot.use(async (ctx, next) => {
     !isCustomRefinementReply,
   );
 
-  const isWordBreakdown =
-    callbackData !== undefined &&
-    /^wordbreakdown:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      callbackData,
-    );
+  const parsedCallback = callbackData ? parseCallbackData(callbackData) : null;
 
-  const isToneRefinement =
-    callbackData !== undefined &&
-    /^refine:tone:(formal|casual|friendly|professional):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      callbackData,
-    );
+  const isWordBreakdown = parsedCallback?.type === "wordbreakdown";
+
+  const isToneRefinement = parsedCallback?.type === "refine-tone";
 
   const isRateLimitedOperation =
     isManualTranslation ||
@@ -615,8 +588,11 @@ bot.on("callback_query:data", async (ctx) => {
   };
 
   try {
-    if (userId === undefined) {
-      await answerCallback("Unable to identify the user.", true);
+    if (!parseCallbackData(data)) {
+      await answerCallback(
+        "This button is invalid or no longer supported.",
+        true,
+      );
       return;
     }
 
@@ -1092,6 +1068,13 @@ bot.catch((err) => {
   console.error("Bot encountered an error:", err);
 });
 
-bot.start();
-
-console.log("Ekospeak is running!");
+bot
+  .start({
+    onStart: (botInfo) => {
+      console.log(`Ekospeak is running as @${botInfo.username}`);
+    },
+  })
+  .catch((error: unknown) => {
+    console.error("Failed to start Ekospeak:", error);
+    process.exitCode = 1;
+  });

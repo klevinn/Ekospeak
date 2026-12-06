@@ -104,6 +104,17 @@ async function fetchSupportedLanguages(): Promise<DeepLLanguage[]> {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
+      throw new TranslationError(
+        "REQUEST_TIMEOUT",
+        "DeepL language request timed out.",
+        { cause: error },
+      );
+    }
+
     throw new TranslationError(
       "NETWORK_ERROR",
       "Could not retrieve supported languages from DeepL.",
