@@ -197,6 +197,11 @@ async function runValidationTests(): Promise<TestSummary> {
 
   const summary = createSummary();
   const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.DEEPL_API_KEY;
+
+  // Language validation requires the API key presence check.
+  // Tests use mocked responses, so no real API key is needed.
+  process.env.DEEPL_API_KEY = "test-only-dummy-key";
 
   globalThis.fetch = async () => languageResponse();
 
@@ -367,6 +372,12 @@ async function runValidationTests(): Promise<TestSummary> {
     }
   } finally {
     globalThis.fetch = originalFetch;
+
+    if (originalApiKey === undefined) {
+      delete process.env.DEEPL_API_KEY;
+    } else {
+      process.env.DEEPL_API_KEY = originalApiKey;
+    }
   }
 
   printSummary("VALIDATION", summary);
