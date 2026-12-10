@@ -70,9 +70,7 @@ function validateResponse(data: unknown): string {
 
     throw new TranslationError(
       "PROVIDER_UNAVAILABLE",
-      typeof response.responseDetails === "string"
-        ? response.responseDetails
-        : "MyMemory could not complete the translation.",
+      "MyMemory could not complete the translation.",
     );
   }
 

@@ -166,7 +166,6 @@ async function getSupportedLanguages(): Promise<DeepLLanguage[]> {
       if (cachedLanguages) {
         console.warn(
           "Could not refresh DeepL languages. Using the last known valid cache.",
-          error,
         );
 
         return cachedLanguages;
