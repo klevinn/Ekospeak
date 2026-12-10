@@ -6,6 +6,7 @@
   "main": "dist/bot.js",
   "scripts": {
     "test": "tsx src/test/test-runner.ts",
+    "test:ci": "tsx src/test/test-runner.ts --ci",
     "test:security": "tsx src/test/test-translation-session.ts && tsx src/test/test-callback-validation.ts && tsx src/test/test-rate-limiter.ts",
     "dev": "tsx watch src/bot.ts",
     "build": "tsc",

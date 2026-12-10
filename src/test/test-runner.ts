@@ -79,6 +79,8 @@ const DEFAULT_REQUEST: TranslationRequest = {
   targetLanguage: "ES",
 };
 
+const isCiMode = process.argv.includes("--ci");
+
 // ============================================================
 // TERMINAL HELPERS
 // ============================================================
@@ -1088,9 +1090,14 @@ async function runSuite(suiteKey: string): Promise<TestSummary> {
     throw new Error(`Unknown test suite: ${suiteKey}`);
   }
 
-  if (suite.requiresApiKey && !process.env.DEEPL_API_KEY) {
+  if (suite.requiresApiKey && (isCiMode || !process.env.DEEPL_API_KEY)) {
     printSection(`${suite.name.toUpperCase()} TESTS`);
-    printSkipped("DEEPL_API_KEY is missing.");
+
+    printSkipped(
+      isCiMode
+        ? "Live API tests are excluded from CI."
+        : "DEEPL_API_KEY is missing.",
+    );
 
     return {
       passed: 0,
@@ -1116,6 +1123,20 @@ async function runAllSuites(): Promise<TestSummary> {
   printSummary("COMPLETE TEST RUN", overall);
 
   return overall;
+}
+
+async function runCi(): Promise<void> {
+  console.log("\nRunning Ekospeak automated tests in CI mode...\n");
+
+  const summary = await runAllSuites();
+
+  if (summary.failed > 0) {
+    console.error(`\nCI failed: ${summary.failed} test(s) failed.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log("\nCI test run completed successfully.");
 }
 
 // ============================================================
@@ -1221,7 +1242,8 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
+const runner = isCiMode ? runCi() : main();
+runner.catch((error: unknown) => {
   console.error("\nTest runner encountered an unexpected error:", error);
   process.exitCode = 1;
 });
