@@ -2,111 +2,178 @@
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-ES2022-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![grammY](https://img.shields.io/badge/Telegram%20bot-grammY-26A5E4)](https://grammy.dev/)
+[![Telegram Bot](https://img.shields.io/badge/Telegram%20bot-grammY-26A5E4)](https://grammy.dev/)
 
-Ekospeak is a TypeScript Telegram bot for translating messages and exploring vocabulary. It combines natural, context-aware translation with a deliberately separate word-by-word breakdown and pronunciation guides for selected languages.
+Ekospeak is a TypeScript Telegram bot for translating messages and exploring vocabulary. It combines natural, context-aware translation with a separate word-by-word breakdown and pronunciation guides for selected languages.
+
+I built Ekospeak to explore how translation tools could support language learning, rather than simply converting one sentence into another.
 
 ## Features
 
 | Feature | What it does |
 |---|---|
-| Natural translation | Uses DeepL to produce the default translation. Source language can be detected automatically or supplied with `/translate`. |
-| MyMemory fallback | Tries MyMemory if DeepL reports a network error, temporary provider outage, or rate limit. The bot labels fallback results; if context was supplied, it warns that MyMemory did not apply it. |
-| Context | Add `\| context:` to a `/translate` request. Context is passed to DeepL to help disambiguate meaning; it is not included in Word Breakdown. |
-| Word Breakdown | Uses `Intl.Segmenter` to split text into individual tokens, then asks DeepL to translate those tokens independently. Punctuation is attached to neighboring tokens where possible; whitespace is not translated. |
-| Pronunciation | Adds Japanese romaji, Chinese Hanyu Pinyin, or Korean romanization to supported translations. Pronunciation is enabled by default and can be toggled with `/settings`. |
-| Translation refinement | For supported target languages, choose a formal, casual, friendly, or professional tone, or reply to a prompt with a custom instruction. DeepL receives the refinement instructions. |
-| Language preferences | `/start` opens a target-language picker. The selected language is used when sending text directly; `/translate` can specify a language for an individual request. |
+| Natural translation | Uses DeepL as the primary translation provider. Source language can be detected automatically or specified through `/translate`. |
+| MyMemory fallback | Uses MyMemory when DeepL encounters selected temporary failures, such as network errors, provider outages or rate limits. Fallback results are labelled, and users are informed when supplied context has not been applied. |
+| Translation context | Accepts optional context through `/translate`. This helps DeepL distinguish between different meanings of the same expression. |
+| Word Breakdown | Splits text into individual tokens using `Intl.Segmenter` and translates them independently through DeepL. |
+| Pronunciation guides | Provides Japanese romaji, Chinese Hanyu Pinyin and Korean romanisation alongside supported translations. |
+| Translation refinement | Allows users to request formal, casual, friendly or professional tones, or provide their own refinement instructions. |
+| Language preferences | Lets users select a preferred target language through `/start`, or specify a language for an individual request. |
+| User settings | Allows users to toggle pronunciation guides through `/settings`. |
 
-Language availability and refinement support depend on DeepL. The language list is fetched from DeepL and cached in memory for 24 hours. Custom refinement is exposed for German, English, Spanish, French, Italian, Japanese, Korean, and Chinese. MyMemory is only a fallback for natural translation; it does not provide the context or refinement behavior of DeepL.
+Language availability and refinement support depend on DeepL. Its supported language list is fetched dynamically and cached in memory for 24 hours.
 
-### Telegram usage
+Custom refinement is currently available for German, English, Spanish, French, Italian, Japanese, Korean and Chinese.
 
-Start the bot with `/start` and choose a target language, then send a message. Or use a command:
+MyMemory is only used as a fallback for natural translation. It does not support the context or refinement behaviour provided by DeepL.
+
+## Telegram usage
+
+Start the bot using `/start` and select a preferred target language. Once selected, you can send messages directly for translation.
+
+Alternatively, use `/translate` to specify the language:
 
 ```text
 /translate ES Hello, how are you?
+
 /translate FR ES Bonjour, comment allez-vous?
+
 /translate ES It's a wrap | context: the filming has finished
 ```
 
-The first form specifies a target; the second supplies source and target language codes. Add context after `| context:` when it is useful. After a translation, use **Word Breakdown** to inspect individual tokens or **Refine translation** to request a tone or custom refinement where supported. Use `/help` for the bot's in-chat instructions.
+The first example specifies a target language. The second specifies both the source and target languages. The third provides additional context to help clarify the intended meaning.
+
+After receiving a translation, users can access **Word Breakdown** or **Refine translation** where supported.
+
+Other available commands:
+
+| Command | Purpose |
+|---|---|
+| `/start` | Open the language selection menu |
+| `/help` | Display usage instructions |
+| `/translate` | Translate text into a specified language |
+| `/settings` | Manage pronunciation preferences |
 
 ## Architecture
+
+Ekospeak uses a modular structure to separate Telegram interactions, translation logic, external providers and transliteration.
 
 ```mermaid
 flowchart TD
     User[Telegram user] <--> Bot[grammY bot layer]
+
     Bot --> Translation[Translation service]
-    Translation --> Validation[Request validation and DeepL language support]
+    Translation --> Validation[Request validation]
     Translation --> DeepL[DeepL provider]
-    Translation -. eligible temporary failures .-> MyMemory[MyMemory fallback provider]
+    Translation -. Selected temporary failures .-> MyMemory[MyMemory fallback]
+
     Bot --> Breakdown[Word Breakdown service]
-    Breakdown --> Tokenizer[Intl.Segmenter tokenizer]
+    Breakdown --> Tokenizer[Intl.Segmenter]
     Breakdown --> WordProvider[DeepL word-batch provider]
+
     Bot --> Translit[Transliteration service]
-    Translit --> Registry[Language provider registry]
-    Registry --> Specialist[Japanese, Chinese, Korean providers]
-    Registry --> General[General transliteration provider]
-    Bot --- State[(In-memory preferences, rate limits, sessions)]
+    Translit --> Registry[Provider registry]
+    Registry --> Specialist[Japanese, Chinese and Korean]
+    Registry --> General[General transliteration]
+
+    Bot --- State[(In-memory state)]
 ```
 
-- **Bot layer — `src/bot.ts`:** Handles grammY commands, messages, inline keyboard callbacks, language selection, result formatting, and user-facing errors. It also coordinates rate limiting and short-lived per-user state.
-- **Translation layer — `src/translation/`:** Defines typed request/result contracts; validates text, context, and language codes; selects fallback behavior; formats errors; and implements translation sessions, rate limits, tokenization, and the Word Breakdown workflow.
-- **Translation providers — `src/providers/`:** Adapt DeepL and MyMemory APIs. DeepL requests include optional source language and context; its translation endpoint is called with `fetch`. MyMemory returns a natural result without context.
-- **Word Breakdown:** The tokenizer uses `Intl.Segmenter` with the supplied source-language code (or `und` if omitted). Each word-like token is sent independently to DeepL in batches of up to 50. The workflow preserves token order and attaches punctuation where supported, but does not group adjacent words, supply grammatical context, or interpret idioms. It is not a sentence translation mode.
-- **Transliteration — `src/transliteration/`:** A registry prefers specialist providers for Japanese, Chinese, and Korean, and otherwise selects a general transliteration provider. The service supports TA, HI, and AR through the general provider too, but the Telegram bot currently displays pronunciation only for JA, ZH, and KO.
-- **Temporary state:** Preferences and active rate-limit records are held in process memory. Translation action sessions are associated with their Telegram user, expire after 30 minutes, and are capped at 1,000 entries. Custom-refinement prompts expire after five minutes.
-- **Errors and validation:** Translation inputs are checked against DeepL's supported language list, with limits of 10,000 characters for text and 2,000 for context. Provider errors are mapped to translation error codes where implemented and translated into user-facing messages. API calls use 15-second timeouts.
-- **Rate limiting:** Translation requests, Word Breakdown, tone refinements, and custom-refinement replies are limited per Telegram user to 5 requests per minute, 20 per hour, and one concurrent operation. The in-memory limiter is process-local; it does not coordinate limits across multiple bot instances.
+The main responsibilities are separated as follows:
+
+- **Bot layer (`src/bot.ts`):** Handles grammY commands, messages, inline keyboard callbacks, language selection and user-facing responses. It also coordinates rate limiting and temporary user state.
+- **Translation layer (`src/translation/`):** Handles request validation, provider selection, error handling, translation sessions, rate limiting and Word Breakdown.
+- **Provider layer (`src/providers/`):** Contains the integrations with DeepL, MyMemory and the transliteration libraries.
+- **Transliteration layer (`src/transliteration/`):** Selects the appropriate provider based on the target language.
+
+For a more detailed breakdown of the application flow and individual modules, see [`docs/architecture.md`](docs/architecture.md).
 
 ## Learning through implementation
 
 ### Natural translation and vocabulary have different jobs
 
-I initially explored offering both natural and literal translation. In trials, the two often produced identical or very similar output, so the distinction did not consistently give users a separate learning benefit. I replaced the literal-style action with Word Breakdown: **Natural Translation** helps a user understand the overall message, while **Word Breakdown** gives a view of individual vocabulary.
+I initially explored offering both natural and literal translation. During testing, I found that the two often produced identical or very similar results. This meant that the distinction did not consistently provide a separate learning benefit.
 
-That change is reflected in the current implementation: `TranslationStyle` only contains `"natural"`, and the bot presents Word Breakdown as a separate action. A token-level result is not a literal sentence and is not expected to read naturally when its individual translations are combined.
+I decided to replace the literal-style action with Word Breakdown instead.
+
+The two features now serve different purposes:
+
+- **Natural Translation** helps users understand the overall meaning of a message.
+- **Word Breakdown** provides a closer look at individual vocabulary.
+
+A token-level translation is not expected to read like a natural sentence when its individual translations are combined.
 
 ### Why Word Breakdown is a separate workflow
 
-Word Breakdown is intentionally designed to translate tokens independently. `Intl.Segmenter` helps handle languages such as Japanese and Chinese, where word boundaries are not represented by spaces in the same way as English. DeepL accepts multiple texts in one request, so tokens can be submitted as batches without turning adjacent words into phrase-level input.
+Word Breakdown translates tokens independently rather than treating the entire sentence as a translation request.
 
-This design preserves the order of tokens and attaches punctuation where the tokenizer can. It also intentionally omits sentence context, grammatical analysis, and idiom interpretation. Those omissions make the output useful for examining vocabulary, but also mean it should not be mistaken for a phrase or grammar explanation.
+I used `Intl.Segmenter` to help identify word boundaries, particularly for languages such as Japanese and Chinese, where spaces are not used in the same way as English.
 
-### Validate translation assumptions with experiments
+The resulting tokens are submitted to DeepL in batches of up to 50. Their original order is preserved, and punctuation is attached where possible.
 
-During development I compared translations with and without context and explored whether a literal option would produce meaningfully different results. The practical lesson was that context can influence a translation, but the effect depends on the text and is not guaranteed. That is why context is an optional hint rather than a promise of a particular wording.
+There are limitations to this approach. Individual words are translated without the grammatical or sentence context surrounding them. This means that the feature does not explain idioms, identify grammatical relationships or guarantee the intended meaning of an ambiguous word.
 
-These API-based experiments are qualitative, not a reproducible quality benchmark: outputs depend on the provider and are not checked against a stable expected translation. There is also an important limitation in the current checkout: `test-literal.ts` labels scenarios as natural and literal, but calls the natural style for each; the current translation-style type has no literal mode. It should not be used as evidence of a current literal-versus-natural comparison.
+I kept it as a separate workflow so that users would not mistake individual vocabulary translations for a complete sentence translation.
 
-### Fallbacks must respect provider differences
+### Context is useful, but not a guarantee
 
-DeepL is the primary translation provider; MyMemory is used only for selected temporary DeepL failures. During development I found that MyMemory did not apply DeepL's free-text context. Ekospeak therefore marks fallback output and explicitly warns users when their supplied context was not applied, rather than silently presenting the result as equivalent. Provider selection also remains visible in the translation result type.
+During development, I compared translations with and without additional context.
 
-### Keep boundaries typed and state proportional to the application
+The results showed that context can influence how a phrase is translated, but its effect depends on the text. It does not guarantee a particular translation.
 
-The translation service owns request validation and provider selection, while provider modules own API-specific request and response handling. `TranslationRequest` and `TranslationResult` give those layers a shared contract without making Telegram handlers depend on provider response shapes. Word Breakdown has its own request/result types and service because its tokenization and context rules differ from sentence translation.
+I therefore treated context as an optional hint rather than promising that it would always produce a more accurate result.
 
-For the current single-process bot, maps are sufficient for temporary preferences, rate-limit windows, and short-lived button sessions. The limiter covers request volume and per-user concurrency, which helps control external API usage and prevent a single user from monopolizing the bot. This state is intentionally not durable or shared: a process restart clears it, and multiple replicas would need a shared store to enforce global limits.
+### Fallbacks should account for provider differences
+
+DeepL is the primary translation provider, while MyMemory is used for selected temporary failures.
+
+One issue I encountered was that MyMemory did not apply the free-text context supported by DeepL. Silently presenting its output as equivalent would have been misleading.
+
+I addressed this by labelling fallback results and informing users when their supplied context was not applied.
+
+This also means that the fallback is not a complete replacement for DeepL. It is intended to provide an alternative when the primary provider is temporarily unavailable.
+
+### Keeping application state manageable
+
+For the current single-process bot, I use in-memory maps to manage language preferences, pronunciation settings, rate limits and temporary translation sessions.
+
+Translation sessions are associated with their respective Telegram users and expire after 30 minutes. Custom refinement prompts expire after five minutes.
+
+Rate limiting is also applied per Telegram user:
+
+- 5 requests per minute
+- 20 requests per hour
+- 1 concurrent operation
+
+This is sufficient for the current application, but it has limitations. Restarting the process clears temporary state, and multiple bot instances would not share the same rate limits or preferences.
+
+A persistent shared store would be needed if the application were expanded to support multiple instances.
 
 ## Setup
 
 ### Prerequisites
 
 - Node.js 20 or later
+- npm
 - A Telegram bot token from [BotFather](https://t.me/BotFather)
 - A DeepL API key with access to the API used by this project
 
-### Install and configure
+### Installation
 
-From PowerShell:
+Clone the repository:
 
 ```powershell
 git clone https://github.com/klevinn/linguality.git
 Set-Location linguality
+```
+
+Install the dependencies:
+
+```powershell
 npm.cmd install
 ```
+
+### Environment variables
 
 Create a `.env` file in the project root:
 
@@ -115,48 +182,98 @@ BOT_TOKEN=your_telegram_bot_token
 DEEPL_API_KEY=your_deepl_api_key
 ```
 
-Keep `.env` private; it is excluded by `.gitignore`. Do not commit credentials.
+Keep this file private. It is excluded through `.gitignore`, and credentials should never be committed to the repository.
 
-### Run
+### Running the bot
+
+Start the development environment:
 
 ```powershell
-# Development mode (restarts when source files change)
 npm.cmd run dev
+```
 
-# Or compile and run the production output
+The development command uses `tsx watch` to restart the application when source files change.
+
+Alternatively, compile and run the application:
+
+```powershell
 npm.cmd run build
 npm.cmd start
 ```
 
-The bot starts grammY's long-polling process. Keep the process running to receive Telegram updates.
+Ekospeak currently uses Telegram long polling. The process must remain running to receive updates.
 
-### Checks and manual scripts
+## Testing and CI
+
+Ekospeak includes a test runner for checking its core functionality, alongside separate security-focused test suites.
+
+### Running tests locally
 
 ```powershell
+# Interactive test runner
+npm.cmd test
+
+# Deterministic test run for CI
+npm.cmd run test:ci
+
+# Security-related test suites
+npm.cmd run test:security
+
 # TypeScript compilation and type checking
 npm.cmd run build
-
-# Rate-limiter checks (no provider credentials required)
-npx.cmd tsx src/test/test-rate-limiter.ts
-
-# Example live-provider check (requires a valid DeepL API key)
-npx.cmd tsx src/test/test-word-breakdown.ts
 ```
 
-Scripts in `src/test/` are standalone checks and experiments, not a configured automated test suite. Several make live API calls and require `DEEPL_API_KEY`. The `npm.cmd test` script is currently a placeholder that exits with an error; run the individual scripts directly instead.
+The interactive test runner allows individual test suites to be selected. Some suites make live requests to external providers and require a valid DeepL API key.
 
-## Project status and roadmap
+The CI test mode avoids relying on live provider responses. It uses controlled test conditions so that the same checks can run consistently in GitHub Actions.
 
-**Implemented:** Telegram long polling, DeepL natural translation and selected MyMemory fallback, context input, Word Breakdown, Japanese/Chinese/Korean pronunciation, in-memory language and pronunciation preferences, supported tone/custom refinements, temporary sessions, validation, and process-local rate limiting.
+### Continuous integration
 
-**Not implemented; possible future work:**
+GitHub Actions runs the following checks whenever changes are pushed or a pull request is opened:
 
-- More robust structured logging, monitoring, and production/deployment configuration
-- Saved vocabulary and phrase or expression explanations
-- Grammar-learning workflows
-- Flashcards, vocabulary quizzes, and learning-progress tracking
-- Shared persistent state for multi-instance deployments
+1. Install dependencies using `npm ci`.
+2. Run the automated CI test suite.
+3. Run the security-related test suites.
+4. Compile the TypeScript project.
+
+This helps catch regressions and compilation errors before changes are merged.
+
+For more information about the test coverage and known limitations, see [`docs/testing.md`](docs/testing.md).
+
+## Security and reliability
+
+I also spent time hardening the application beyond its basic translation functionality.
+
+Some of the safeguards implemented include:
+
+- **Input validation:** Checks translation text, context and language codes before processing requests.
+- **Session ownership:** Associates temporary translation sessions with the Telegram user who created them.
+- **Session expiry:** Removes expired sessions and limits the number of active entries.
+- **Callback validation:** Validates callback data before processing inline keyboard interactions.
+- **Rate limiting:** Restricts request frequency and concurrent operations per user.
+- **API timeouts:** Prevents external requests from waiting indefinitely.
+- **Retry handling:** Retries selected temporary DeepL failures.
+- **Provider fallback:** Uses MyMemory for eligible DeepL failures.
+
+A security review was also carried out, covering the application's input handling, external API integrations, session management and dependency inventory.
+
+The review and its findings are documented in [`docs/security-review.md`](docs/security-review.md).
+
+## Project status and possible future work
+
+Ekospeak's core functionality and engineering hardening work are complete. The project currently runs locally and has an automated CI workflow.
+
+There are still areas that could be explored in the future:
+
+- Persistent storage for language preferences and user settings.
+- Saved vocabulary and phrase explanations.
+- Grammar-learning workflows.
+- Flashcards and vocabulary quizzes.
+- Shared state if the bot is eventually expanded to multiple instances.
+- Deployment and operational monitoring.
+
+These are potential extensions rather than features currently being developed.
 
 ## License
 
-Ekospeak is released under the MIT License. See [LICENSE](./LICENSE).
+Ekospeak is released under the MIT License. See [`LICENSE`](LICENSE) for details.
