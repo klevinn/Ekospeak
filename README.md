@@ -163,8 +163,8 @@ A persistent shared store would be needed if the application were expanded to su
 Clone the repository:
 
 ```powershell
-git clone https://github.com/klevinn/linguality.git
-Set-Location linguality
+git clone https://github.com/klevinn/Ekospeak.git
+Set-Location Ekospeak
 ```
 
 Install the dependencies:
